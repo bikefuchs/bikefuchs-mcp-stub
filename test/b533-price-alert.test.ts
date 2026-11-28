@@ -8,6 +8,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import type { NextRequest } from 'next/server';
 import { handle } from '../app/lib/mcpServer';
@@ -119,10 +120,11 @@ for (const p of PROFILES) {
       assert.equal(r.tools.length, 8);
       const t = r.tools.find(x => x.name === 'create_price_alert')!;
       assert.deepEqual(t.inputSchema.required.sort(), ['country', 'email', 'items', 'targetTotal', 'user_consent']);
-      for (const needle of ['after a successful optimize_cart', 'at most ONCE', 'only as an offer', 'themself typed', 'Never guess', 'third parties', 'confirm', 'e-mail']) {
+      for (const needle of ['explicitly asked for a price alert', 'typed their own e-mail address in this conversation', 'Never infer, reuse', 'invent an address', 'third parties', 'only becomes active after the user clicks the confirmation e-mail', 'at most ONCE', 'only as an offer']) {
         assert.ok(t.description.includes(needle), needle);
       }
-      assert.equal(t.annotations.readOnlyHint, false);
+      assert.equal(t.title, 'Preisalarm stellen');
+      assert.deepEqual(t.annotations, { title: 'Preisalarm stellen', readOnlyHint: false, destructiveHint: false, openWorldHint: true, idempotentHint: false });
       // existing tools unchanged except optimize_cart's optional alert_offer
       const g = fx('b533', `tools-list-main.${p.name}.json`).tools as Array<Sc>;
       for (const old of g) {
@@ -148,6 +150,11 @@ for (const p of PROFILES) {
       assert.equal(offer.country, 'DE');
       assert.deepEqual(offer.items, [{ ean: E[0], qty: 2 }, { ean: E[1], qty: 1 }, { ean: E[2], qty: 1 }, { ean: E[3], qty: 1 }]);
       assert.equal(typeof offer.current_total, 'number');
+      const link = `https://bikefuchs.com/preisalarm?c=DE&i=${E[0]}x2,${E[1]},${E[2]},${E[3]}`;
+      assert.equal(offer.link, link);
+      assert.ok(offer.directive.includes('If the create_price_alert tool is available, offer it as described') && offer.directive.includes(`Otherwise give the user this link: ${link}`));
+      assert.ok(text.includes(`Otherwise give the user this link: ${link}`), 'link in content');
+      assert.ok(!/www\.bikefuchs|BIKE24|Bike-Discount|feed|scrap/i.test(offer.directive + text.slice(text.indexOf('🔔'))), 'B-133 / B-417');
       assert.ok(text.includes(ALERT_OFFER_TEXT_DE), 'content has the German offer');
       assert.ok(text.includes('create_price_alert') && text.includes('at most ONCE'), 'content has the directive');
       assert.ok(offer.directive.includes('at most ONCE'));
@@ -297,3 +304,30 @@ test('mapAlertResponse: 200 with an unknown state is not success', () => {
   const o = mapAlertResponse(200, { success: true, state: 'weird' }, { email: MAIL, items: [{ ean: E[0]!, qty: 1 }], country: 'DE', targetTotal: 5 });
   assert.equal(o.ok, false);
 });
+
+// ── 6. tools/list fingerprints (bytes + sha256) ───────────────────────────────────────────────────────────────────────
+// -main = captured from unmodified origin/main (a0515b1 = production); -on = baseline of THIS branch with the profile's flag ON.
+const sha = (b: string | Buffer) => createHash('sha256').update(b).digest('hex');
+const PINNED: Record<string, { bytes: number; sha256: string }> = {
+  'tools-list-main.claude': { bytes: 24924, sha256: 'ffd1bc8d37567c4fcd4e7a8e5b0c2e21a1c16ecfbd6e4427f2421aea439e82d3' },
+  'tools-list-on.claude': { bytes: 29821, sha256: 'c64137281a82294e0b571163da65b4f4dd61e455fc6d1784c8e7888be7cfc610' },
+  'tools-list-main.openai': { bytes: 28430, sha256: 'def9b1bcaa13e1b16cac0e241ee7e0f6d4480866d1a0af23320305847cd19c1f' },
+  'tools-list-on.openai': { bytes: 33327, sha256: '308ba45848f0694f39807a8e08c3700a6da2ceca09ed6233ce30a36805598a95' },
+};
+for (const p of PROFILES) {
+  for (const mode of ['main', 'on'] as const) {
+    test(`[fingerprint] ${p.name} flag ${mode === 'main' ? 'OFF' : 'ON'}: live tools/list ≡ pinned baseline (bytes + sha256)`, async () => {
+      const restore = setEnv({ [p.flag]: mode === 'on' ? 'true' : undefined, [p.other]: undefined, MCP_INTERNAL_SECRET: SECRET });
+      try {
+        const live = JSON.stringify((await toolsList(p.opts)), null, 1);
+        const key = `tools-list-${mode}.${p.name}`;
+        const file = fs.readFileSync(path.join(__dirname, 'fixtures/b533', `${key}.json`));
+        assert.equal(file.length, PINNED[key]!.bytes, 'baseline file bytes');
+        assert.equal(sha(file), PINNED[key]!.sha256, 'baseline file sha256');
+        assert.equal(Buffer.byteLength(live), PINNED[key]!.bytes, 'live bytes');
+        assert.equal(sha(live), PINNED[key]!.sha256, 'live sha256');
+        assert.equal((JSON.parse(live).tools as unknown[]).length, mode === 'on' ? 8 : 7);
+      } finally { restore(); }
+    });
+  }
+}

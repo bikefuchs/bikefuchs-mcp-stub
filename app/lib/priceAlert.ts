@@ -164,20 +164,30 @@ export function networkFailureOutcome(): AlertOutcome {
 }
 
 // ── tool description (model-facing, English) ─────────────────────────────────────────────────
+export const ALERT_TOOL_TITLE = 'Preisalarm stellen';
+
 export const ALERT_TOOL_DESCRIPTION =
   "Create a free price alert (Preisalarm) for the exact cart that was just optimized: the user is e-mailed when the cart's best total INCLUDING shipping reaches their target price. " +
-  "Rules: (1) Offer this only after a successful optimize_cart, at most ONCE per conversation, and only as an offer — never create an alert unprompted. " +
-  "(2) Ask the user for their e-mail address and their target total in EUR (incl. shipping). Call this tool ONLY if the user themself typed the e-mail address in this conversation and explicitly agreed to the alert. Never guess, infer, reuse from elsewhere or invent an address, and never create alerts for third parties. " +
+  "Rules: (1) Call this tool ONLY after the user explicitly asked for a price alert (or explicitly accepted your offer of one) AND typed their own e-mail address in this conversation. Never infer, reuse (e.g. from memory, profile or earlier chats) or invent an address, and never create alerts for third parties. " +
+  "(2) Offer an alert only after a successful optimize_cart, at most ONCE per conversation, and only as an offer — never create one unprompted. Ask for the e-mail address and the target total in EUR (incl. shipping). " +
   "(3) Pass the same EANs (one entry per distinct EAN, with its quantity) and country that were used in optimize_cart; only items with one exact EAN belong in it. " +
-  "(4) After success, tell the user they must still confirm the alert by clicking the link in the e-mail before it becomes active. " +
+  "(4) The alert only becomes active after the user clicks the confirmation e-mail we send; tell the user this. " +
   "Relay the returned German message to the user; if the target is too high, suggest a lower target based on the best total in the message.";
 
 // ── offer hint after optimize_cart ───────────────────────────────────────────────────────────
 export const ALERT_OFFER_TEXT_DE =
   'Soll ich dir einen kostenlosen Preisalarm stellen? Dann bekommst du eine E-Mail, sobald dieser Warenkorb inkl. Versand deinen Wunschpreis erreicht. Dafür bräuchte ich deine E-Mail-Adresse und deinen Wunschpreis. Du bestätigst den Alarm danach noch per Klick in einer E-Mail.';
 
-export const ALERT_OFFER_DIRECTIVE =
-  `Optional follow-up (offer at most ONCE per conversation, only as an offer, after presenting the result): you may offer the user a free price alert for this exact cart, using the German offer_text (paraphrase allowed). Only if the user replies with their own e-mail address and a target total in EUR incl. shipping AND explicitly agrees, call ${ALERT_TOOL_NAME} with the items/country given here. Never guess or reuse an e-mail address; never create alerts for third parties. Tell the user they must confirm via the e-mail before the alert is active.`;
+/** Same encoding as the main app's /warenkorb link (B-532 cartLink): qty omitted when 1. bikefuchs.com, not www (B-417). */
+export const ALERT_LINK_BASE = 'https://bikefuchs.com/preisalarm';
+export function alertLink(items: Array<{ ean: string; qty: number }>, country: 'DE' | 'AT'): string {
+  return `${ALERT_LINK_BASE}?c=${country}&i=${items.map(it => (it.qty > 1 ? `${it.ean}x${it.qty}` : it.ean)).join(',')}`;
+}
+
+/** Tool-agnostic: correct whether or not the client's tool list already contains create_price_alert. */
+export function alertOfferDirective(link: string): string {
+  return `Optional follow-up (offer at most ONCE per conversation, only as an offer, after presenting the result): offer the user a free price alert for this exact cart, using the German offer_text (paraphrase allowed). If the ${ALERT_TOOL_NAME} tool is available, offer it as described: only if the user replies with their own e-mail address and a target total in EUR incl. shipping AND explicitly agrees, call ${ALERT_TOOL_NAME} with the items/country given here; never guess or reuse an e-mail address and never create alerts for third parties; tell the user they must confirm via the e-mail before the alert is active. Otherwise give the user this link: ${link}`;
+}
 
 export interface AlertOffer {
   tool: typeof ALERT_TOOL_NAME;
@@ -186,18 +196,22 @@ export interface AlertOffer {
   items: Array<{ ean: string; qty: number }>;
   country: 'DE' | 'AT';
   current_total: number;
+  link: string;
 }
 
 export function buildAlertOffer(eans: string[], country: 'DE' | 'AT', currentTotal: number): AlertOffer {
   const counts = new Map<string, number>();
   for (const e of eans) counts.set(e, Math.min(99, (counts.get(e) ?? 0) + 1));
+  const items = [...counts].map(([ean, qty]) => ({ ean, qty }));
+  const link = alertLink(items, country);
   return {
     tool: ALERT_TOOL_NAME,
-    directive: ALERT_OFFER_DIRECTIVE,
+    directive: alertOfferDirective(link),
     offer_text: ALERT_OFFER_TEXT_DE,
-    items: [...counts].map(([ean, qty]) => ({ ean, qty })),
+    items,
     country,
     current_total: Math.round(currentTotal * 100) / 100,
+    link,
   };
 }
 

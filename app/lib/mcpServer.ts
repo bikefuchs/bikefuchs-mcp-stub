@@ -18,7 +18,7 @@ import { recordCoverage, extractEansFromMcp, RL_SOURCE_HEADER } from "./rateLimi
 import { handlerLimitGate } from "./handlerLimit";
 import { displayShopName, displayShopInMessage } from './shopDisplayNames';
 import {
-  ALERT_TOOL_NAME, ALERT_TOOL_DESCRIPTION, ERROR_MESSAGES as ALERT_ERRORS, EMAIL_RE, MAX_TARGET,
+  ALERT_TOOL_NAME, ALERT_TOOL_TITLE, ALERT_TOOL_DESCRIPTION, ERROR_MESSAGES as ALERT_ERRORS, EMAIL_RE, MAX_TARGET,
   priceAlertEnabled, validateAlertInput, buildAlertRequestBody, mapAlertResponse, networkFailureOutcome,
   buildAlertOffer, alertOfferContent, type AlertInput,
 } from './priceAlert';
@@ -837,7 +837,7 @@ function toolAnnotations(title: string, profile: RenderProfile) {
 
 // B-477: single source for the initialize result. createServer() and the
 // early-exit answer (b477EarlyExit) both read these, so the two can never drift.
-export const SERVER_INFO = { name: "bikefuchs", version: "2.6.0" };
+export const SERVER_INFO = { name: "bikefuchs", version: "2.7.0" };
 
 export function buildServerInstructions(): string {
   return `Bikefuchs is a price comparison engine for bicycle parts, components, clothing, and accessories across German/Austrian online bike shops. It covers over 100,000 products from brands like Shimano, SRAM, Magura, Schwalbe, Continental, and more.
@@ -1300,6 +1300,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
                 items: z.array(z.object({ ean: z.string(), qty: z.number() })),
                 country: z.string(),
                 current_total: z.number(),
+                link: z.string(),
               }).optional(),
             }
           : {}),
@@ -2249,7 +2250,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
     server.registerTool(
       ALERT_TOOL_NAME,
       {
-        title: "Create Price Alert",
+        title: ALERT_TOOL_TITLE,
         description: ALERT_TOOL_DESCRIPTION,
         inputSchema: {
           email: z.string().min(6).max(254).regex(EMAIL_RE, "Must be an e-mail address").describe("The user's own e-mail address, typed by the user in this conversation. Never guess or reuse."),
@@ -2276,7 +2277,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
           best_total: z.number().optional(),
         },
         // Writes (creates a pending alert, sends one e-mail) — deliberately not read-only.
-        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true, ...(renderProfile === 'openai' ? {} : { title: "Create Price Alert" }) },
+        annotations: { title: ALERT_TOOL_TITLE, readOnlyHint: false, destructiveHint: false, openWorldHint: true, idempotentHint: false },
       },
       async (args) => {
         const input: AlertInput = { email: args.email, items: args.items, country: args.country, targetTotal: args.targetTotal };
