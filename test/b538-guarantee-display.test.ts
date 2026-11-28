@@ -238,10 +238,10 @@ for (const p of PROFILES) {
   });
 }
 
-test('[version] serverInfo and server.json say 2.7.0', async () => {
+test('[version] serverInfo and server.json say 2.7.1', async () => {
   const { SERVER_INFO } = await import('../app/lib/mcpServer');
-  assert.equal(SERVER_INFO.version, '2.7.0');
-  assert.equal(JSON.parse(fs.readFileSync(path.join(__dirname, '../server.json'), 'utf8')).version, '2.7.0');
+  assert.equal(SERVER_INFO.version, '2.7.1');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(__dirname, '../server.json'), 'utf8')).version, '2.7.1');
 });
 test('[B-133] no output (content or structuredContent, any fixture, any profile) mentions how prices are obtained', async () => {
   const bad = /scrap|badge|page.?pars|cache|crawl/i;
