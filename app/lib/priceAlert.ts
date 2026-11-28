@@ -97,8 +97,9 @@ export function successMessage(
   state: 'confirmation_sent' | 'already_pending', email: string, targetTotal: number, dropped: string[],
 ): string {
   const retention = `(Wunschpreis ${deNumber(targetTotal)} €, läuft 90 Tage). Die E-Mail-Adresse ist nur dafür gespeichert und wird spätestens 30 Tage nach Ablauf oder Abmeldung gelöscht.`;
+  // already_pending: `targetTotal` here is the STORED target of the existing pending alert (not the one just requested).
   const head = state === 'already_pending'
-    ? `Für diesen Preisalarm wartet bereits eine Bestätigungsmail an ${email}. Erst nach dem Klick darin ist der Preisalarm aktiv ${retention}`
+    ? `Für diesen Warenkorb wartet bereits eine Bestätigungsmail an ${email}. Es gilt der Wunschpreis aus deiner ersten Anfrage: ${deNumber(targetTotal)} €. Erst nach dem Klick in der E-Mail ist der Preisalarm aktiv (läuft 90 Tage). Die E-Mail-Adresse ist nur dafür gespeichert und wird spätestens 30 Tage nach Ablauf oder Abmeldung gelöscht.`
     : `Fast geschafft: Wir haben eine Bestätigungsmail an ${email} geschickt. Erst nach dem Klick darin ist der Preisalarm aktiv ${retention}`;
   return dropped.length
     ? `${head} Nicht im Alarm enthalten (aktuell nicht verfügbar): ${dropped.join(', ')}.`
@@ -120,6 +121,7 @@ export interface AlertOutcome {
     item_count?: number;
     dropped?: string[];
     best_total?: number;
+    target_total?: number;
   };
   /** for tracking/logging only: state or error code, never PII */
   label: string;
@@ -132,11 +134,14 @@ export function mapAlertResponse(status: number, body: unknown, input: AlertInpu
     const dropped = Array.isArray(b.dropped)
       ? b.dropped.filter((d): d is string => typeof d === 'string').map(d => d.slice(0, 120)).slice(0, 20)
       : [];
-    const message = successMessage(b.state, input.email.trim(), input.targetTotal, dropped);
+    // Stored target from the main app when present; fall back to the requested one so deploy order does not matter.
+    const stored = typeof b.targetTotal === 'number' && Number.isFinite(b.targetTotal) && b.targetTotal > 0 ? b.targetTotal : null;
+    const targetTotal = stored ?? input.targetTotal;
+    const message = successMessage(b.state, input.email.trim(), targetTotal, dropped);
     return {
       ok: true, message, label: b.state,
       structured: {
-        success: true, state: b.state, message,
+        success: true, state: b.state, message, target_total: targetTotal,
         ...(typeof b.baselineTotal === 'number' ? { baseline_total: b.baselineTotal } : {}),
         ...(typeof b.itemCount === 'number' ? { item_count: b.itemCount } : {}),
         ...(dropped.length ? { dropped } : {}),

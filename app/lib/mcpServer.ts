@@ -2275,6 +2275,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
           item_count: z.number().optional(),
           dropped: z.array(z.string()).optional(),
           best_total: z.number().optional(),
+          target_total: z.number().optional(),
         },
         // Writes (creates a pending alert, sends one e-mail) — deliberately not read-only.
         annotations: { title: ALERT_TOOL_TITLE, readOnlyHint: false, destructiveHint: false, openWorldHint: true, idempotentHint: false },
