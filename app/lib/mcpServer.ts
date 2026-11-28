@@ -17,6 +17,11 @@ import { trackMcpEvent } from "./tracking";
 import { recordCoverage, extractEansFromMcp, RL_SOURCE_HEADER } from "./rateLimit";
 import { handlerLimitGate } from "./handlerLimit";
 import { displayShopName, displayShopInMessage } from './shopDisplayNames';
+import {
+  ALERT_TOOL_NAME, ALERT_TOOL_DESCRIPTION, ERROR_MESSAGES as ALERT_ERRORS, EMAIL_RE, MAX_TARGET,
+  priceAlertEnabled, validateAlertInput, buildAlertRequestBody, mapAlertResponse, networkFailureOutcome,
+  buildAlertOffer, alertOfferContent, type AlertInput,
+} from './priceAlert';
 
 // B-417: fall back to the apex — the www subdomain 307-redirects to it (Vercel
 // domain config, since May 2026), so a stale fallback here costs the same
@@ -1284,6 +1289,20 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
             competitor_url: z.string().optional(),
           })),
         }).optional(),
+        // B-533: price-alert offer hint (optional). Spread is empty while the profile's flag is OFF,
+        // so the outputSchema stays byte-identical to before.
+        ...(priceAlertEnabled(renderProfile)
+          ? {
+              alert_offer: z.object({
+                tool: z.string(),
+                directive: z.string(),
+                offer_text: z.string(),
+                items: z.array(z.object({ ean: z.string(), qty: z.number() })),
+                country: z.string(),
+                current_total: z.number(),
+              }).optional(),
+            }
+          : {}),
         // B-162 pilot: openai profile only. Spread is empty on the claude
         // profile, so the claude outputSchema stays byte-identical to main.
         ...(renderProfile === 'openai'
@@ -1592,6 +1611,19 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
               ...(gNote ? { guarantee_note: gNote } : {}),
               disclosure: footer(renderProfile),
             };
+
+        // B-533 (flag per profile, default OFF): offer a price alert for exactly this cart. Present in
+        // content AND structuredContent (B-468: some clients read only structuredContent).
+        if (priceAlertEnabled(renderProfile)) {
+          const offer = buildAlertOffer(eans, country, result.totalCost);
+          const sc = structuredContent as Record<string, unknown>;
+          sc.alert_offer = offer;
+          if (renderProfile === 'openai' && typeof sc.tell_user === 'string') sc.tell_user = `${sc.tell_user} ${offer.directive}`;
+          return {
+            ...mcpText(md + (gNote ? `\n${gNote}\n` : "") + "\n" + linksDirective(renderProfile) + DISCLOSURE_DIRECTIVE + alertOfferContent(offer) + footer(renderProfile)),
+            structuredContent,
+          };
+        }
 
         return {
           ...mcpText(md + (gNote ? `\n${gNote}\n` : "") + "\n" + linksDirective(renderProfile) + DISCLOSURE_DIRECTIVE + footer(renderProfile)),
@@ -2211,6 +2243,73 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
       }
     }
   );
+
+  // ── B-533: create_price_alert (only registered while this profile's flag is ON) ──────────────
+  if (priceAlertEnabled(renderProfile)) {
+    server.registerTool(
+      ALERT_TOOL_NAME,
+      {
+        title: "Create Price Alert",
+        description: ALERT_TOOL_DESCRIPTION,
+        inputSchema: {
+          email: z.string().min(6).max(254).regex(EMAIL_RE, "Must be an e-mail address").describe("The user's own e-mail address, typed by the user in this conversation. Never guess or reuse."),
+          items: z
+            .array(z.object({
+              ean: z.string().regex(/^\d{8,14}$/, "Must be a numeric EAN (8–14 digits)"),
+              qty: z.number().int().min(1).max(99).describe("Quantity (1–99)"),
+            }))
+            .min(1)
+            .max(20)
+            .describe("The exact cart: one entry per distinct EAN with its quantity, same EANs as used in optimize_cart."),
+          country: z.enum(["DE", "AT"]).describe("Country used for pricing and shipping (DE or AT)"),
+          targetTotal: z.number().positive().max(MAX_TARGET).describe("Target total in EUR including shipping; the user is e-mailed when the cart reaches it."),
+          user_consent: z.literal(true).describe("Must be true: the user explicitly agreed to create this alert and to be e-mailed."),
+        },
+        outputSchema: {
+          success: z.boolean(),
+          state: z.enum(["confirmation_sent", "already_pending"]).optional(),
+          error_code: z.string().optional(),
+          message: z.string(),
+          baseline_total: z.number().optional(),
+          item_count: z.number().optional(),
+          dropped: z.array(z.string()).optional(),
+          best_total: z.number().optional(),
+        },
+        // Writes (creates a pending alert, sends one e-mail) — deliberately not read-only.
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true, ...(renderProfile === 'openai' ? {} : { title: "Create Price Alert" }) },
+      },
+      async (args) => {
+        const input: AlertInput = { email: args.email, items: args.items, country: args.country, targetTotal: args.targetTotal };
+        // Defence in depth: same rules as the schema; invalid input never reaches the main app.
+        const invalid = validateAlertInput(input) ?? (args.user_consent !== true ? ALERT_ERRORS.consent_required : null);
+        const done = (o: { ok: boolean; message: string; structured: Record<string, unknown>; label: string }) => {
+          // Never log/track the e-mail address or the secret: only counts, country, outcome label.
+          console.info(`[MCP] create_price_alert: items=${input.items?.length ?? 0} country=${input.country} outcome=${o.label}`);
+          trackMcpEvent("MCP Create Price Alert", { country: String(input.country), outcome: o.label });
+          return { ...mcpText(o.message), structuredContent: o.structured, ...(o.ok ? {} : { isError: true as const }) };
+        };
+        if (invalid) {
+          return done({ ok: false, message: invalid, structured: { success: false, error_code: 'invalid_input', message: invalid }, label: 'invalid_input_local' });
+        }
+        // Without the internal secret the main app would treat this as a web request (wrong source/consent) — refuse.
+        if (!process.env.MCP_INTERNAL_SECRET) return done(networkFailureOutcome());
+        try {
+          const res = await apiFetch("/api/alerts", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(buildAlertRequestBody(input)),
+          }, 20000);
+          let body: unknown = null;
+          if ((res.headers.get("content-type") ?? "").includes("application/json")) {
+            try { body = await res.json(); } catch { body = null; }
+          }
+          return done(mapAlertResponse(res.status, body, input));
+        } catch {
+          return done(networkFailureOutcome());
+        }
+      }
+    );
+  }
 
   return server;
 }

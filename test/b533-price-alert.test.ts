@@ -1,0 +1,299 @@
+/**
+ * B-533 Stage 2b test — create_price_alert + offer hint. Flags (exactly "true", read per request, default OFF):
+ *   B533_ALERT_MCP_ENABLED (/mcp), B533_ALERT_OPENAI_ENABLED (/mcp/openai).
+ * The main app is MOCKED (global.fetch) — no real call, no real alert, no real address.
+ *
+ * Run: node --import tsx --test test/b533-price-alert.test.ts
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { NextRequest } from 'next/server';
+import { handle } from '../app/lib/mcpServer';
+import { ERROR_MESSAGES, mapAlertResponse, validateAlertInput, ALERT_OFFER_TEXT_DE } from '../app/lib/priceAlert';
+
+const HEADERS = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' };
+type Sc = Record<string, any>;
+type Opts = { feedOnly: boolean; renderProfile?: 'claude' | 'openai' };
+const PROFILES: Array<{ name: 'claude' | 'openai'; opts: Opts; flag: string; other: string }> = [
+  { name: 'claude', opts: { feedOnly: false }, flag: 'B533_ALERT_MCP_ENABLED', other: 'B533_ALERT_OPENAI_ENABLED' },
+  { name: 'openai', opts: { feedOnly: true, renderProfile: 'openai' }, flag: 'B533_ALERT_OPENAI_ENABLED', other: 'B533_ALERT_MCP_ENABLED' },
+];
+const SECRET = 'test-secret-do-not-log-9f3a';
+const MAIL = 'tester.person@example.org';
+const fx = (d: string, f: string) => JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', d, f), 'utf8'));
+const E = ['7630554949567', '9010583262215', '4717784043098', '0196261014440'];
+
+function setEnv(env: Record<string, string | undefined>) {
+  const prev: Record<string, string | undefined> = {};
+  for (const k of Object.keys(env)) { prev[k] = process.env[k]; if (env[k] === undefined) delete process.env[k]; else process.env[k] = env[k]; }
+  return () => { for (const k of Object.keys(prev)) { if (prev[k] === undefined) delete process.env[k]; else process.env[k] = prev[k]; } };
+}
+
+type Seen = { url: string; method: string; headers: Record<string, string>; body: string };
+async function rpc(method: string, params: unknown, opts: Opts, mock?: (u: URL, init?: RequestInit) => Response) {
+  const seen: Seen[] = [];
+  const logs: string[] = [];
+  const o = { info: console.info, warn: console.warn, error: console.error };
+  console.info = console.warn = console.error = (...a: unknown[]) => { logs.push(a.map(String).join(' ')); };
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+    const u = new URL(typeof input === 'string' ? input : (input as Request).url ?? String(input));
+    seen.push({ url: u.pathname, method: init?.method ?? 'GET', headers: Object.fromEntries(new Headers(init?.headers).entries()), body: init?.body ? String(init.body) : '' });
+    return (mock ?? (() => new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } })))(u, init);
+  }) as typeof fetch;
+  try {
+    const res = await handle(
+      new Request('http://b533.test/mcp', { method: 'POST', headers: HEADERS, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) }) as unknown as NextRequest, opts);
+    const text = await res.text();
+    const line = text.split('\n').find(l => l.startsWith('data: ')) ?? text;
+    return { json: JSON.parse(line.replace(/^data: /, '')), seen, logs };
+  } finally { globalThis.fetch = origFetch; console.info = o.info; console.warn = o.warn; console.error = o.error; }
+}
+const toolsList = async (opts: Opts) => (await rpc('tools/list', undefined, opts)).json.result as { tools: Array<Sc> };
+const jsonRes = (status: number, body: unknown) => () => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+const callTool = async (name: string, args: unknown, opts: Opts, mock?: (u: URL, init?: RequestInit) => Response) => {
+  const r = await rpc('tools/call', { name, arguments: args }, opts, mock);
+  return { ...r, res: r.json.result as { content: Array<{ text: string }>; structuredContent?: Sc; isError?: boolean } };
+};
+const VALID = { email: MAIL, items: [{ ean: E[0], qty: 2 }, { ean: E[1], qty: 1 }], country: 'DE', targetTotal: 89.9, user_consent: true };
+
+// ── 1. flags OFF ⇒ byte-identical to main ─────────────────────────────────────────────────────────────────────────────
+for (const p of PROFILES) {
+  test(`[off] ${p.name}: tools/list ≡ main (7 tools, no create_price_alert, no alert_offer)`, async () => {
+    const restore = setEnv({ [p.flag]: undefined, [p.other]: undefined, MCP_INTERNAL_SECRET: SECRET });
+    try {
+      const g = fx('b533', `tools-list-main.${p.name}.json`);
+      const r = await toolsList(p.opts);
+      assert.equal(r.tools.length, 7);
+      assert.deepEqual(r, g);
+      assert.equal(JSON.stringify(r), JSON.stringify(g)); // byte level
+    } finally { restore(); }
+  });
+  test(`[off] ${p.name}: a non-"true" value (e.g. "1", "TRUE") is OFF`, async () => {
+    for (const v of ['1', 'TRUE', 'yes', '']) {
+      const restore = setEnv({ [p.flag]: v });
+      try { assert.equal((await toolsList(p.opts)).tools.length, 7, v); } finally { restore(); }
+    }
+  });
+  test(`[off] ${p.name}: optimize_cart ≡ f2787be5 golden (text + structuredContent), no offer`, async () => {
+    const restore = setEnv({ [p.flag]: undefined, MCP_INTERNAL_SECRET: SECRET });
+    try {
+      const g = fx('b538', `golden-f2787be5/optimize_cart.${p.name}.json`);
+      const r = await callTool('optimize_cart', { eans: E }, p.opts, jsonRes(200, fx('b538', 'api-optimize-korbE_plain.json')));
+      assert.equal(r.res.content[0]!.text, g.text);
+      assert.deepEqual(r.res.structuredContent, g.sc);
+    } finally { restore(); }
+  });
+  test(`[off] ${p.name}: calling create_price_alert while OFF does not reach the main app`, async () => {
+    const restore = setEnv({ [p.flag]: undefined, MCP_INTERNAL_SECRET: SECRET });
+    try {
+      const r = await callTool('create_price_alert', VALID, p.opts);
+      assert.equal(r.seen.filter(s => s.url === '/api/alerts').length, 0);
+      assert.equal(r.res?.isError ?? true, true);
+    } finally { restore(); }
+  });
+}
+test('[flags are per endpoint] claude ON does not switch openai on, and vice versa', async () => {
+  let restore = setEnv({ B533_ALERT_MCP_ENABLED: 'true', B533_ALERT_OPENAI_ENABLED: undefined });
+  try {
+    assert.equal((await toolsList(PROFILES[0]!.opts)).tools.length, 8);
+    assert.equal((await toolsList(PROFILES[1]!.opts)).tools.length, 7);
+  } finally { restore(); }
+  restore = setEnv({ B533_ALERT_MCP_ENABLED: undefined, B533_ALERT_OPENAI_ENABLED: 'true' });
+  try {
+    assert.equal((await toolsList(PROFILES[0]!.opts)).tools.length, 7);
+    assert.equal((await toolsList(PROFILES[1]!.opts)).tools.length, 8);
+  } finally { restore(); }
+});
+
+// ── 2. flag ON ────────────────────────────────────────────────────────────────────────────────────────────────────────
+for (const p of PROFILES) {
+  const on = () => setEnv({ [p.flag]: 'true', MCP_INTERNAL_SECRET: SECRET });
+
+  test(`[on] ${p.name}: 8 tools, create_price_alert schema + description rules, optimize_cart schema gains only alert_offer`, async () => {
+    const restore = on();
+    try {
+      const r = await toolsList(p.opts);
+      assert.equal(r.tools.length, 8);
+      const t = r.tools.find(x => x.name === 'create_price_alert')!;
+      assert.deepEqual(t.inputSchema.required.sort(), ['country', 'email', 'items', 'targetTotal', 'user_consent']);
+      for (const needle of ['after a successful optimize_cart', 'at most ONCE', 'only as an offer', 'themself typed', 'Never guess', 'third parties', 'confirm', 'e-mail']) {
+        assert.ok(t.description.includes(needle), needle);
+      }
+      assert.equal(t.annotations.readOnlyHint, false);
+      // existing tools unchanged except optimize_cart's optional alert_offer
+      const g = fx('b533', `tools-list-main.${p.name}.json`).tools as Array<Sc>;
+      for (const old of g) {
+        const now = r.tools.find(x => x.name === old.name)!;
+        if (old.name === 'optimize_cart') {
+          const props = { ...now.outputSchema.properties }; assert.ok(props.alert_offer); delete props.alert_offer;
+          assert.deepEqual({ ...now, outputSchema: { ...now.outputSchema, properties: props } }, old);
+          assert.ok(!now.outputSchema.required.includes('alert_offer'));
+        } else assert.deepEqual(now, old, old.name);
+      }
+    } finally { restore(); }
+  });
+
+  test(`[on] ${p.name}: optimize_cart carries the offer in content AND structuredContent`, async () => {
+    const restore = on();
+    try {
+      const r = await callTool('optimize_cart', { eans: [...E, E[0]!] }, p.opts, jsonRes(200, fx('b538', 'api-optimize-korbE_plain.json')));
+      const text = r.res.content[0]!.text;
+      const offer = r.res.structuredContent!.alert_offer;
+      assert.ok(offer, 'structuredContent.alert_offer');
+      assert.equal(offer.tool, 'create_price_alert');
+      assert.equal(offer.offer_text, ALERT_OFFER_TEXT_DE);
+      assert.equal(offer.country, 'DE');
+      assert.deepEqual(offer.items, [{ ean: E[0], qty: 2 }, { ean: E[1], qty: 1 }, { ean: E[2], qty: 1 }, { ean: E[3], qty: 1 }]);
+      assert.equal(typeof offer.current_total, 'number');
+      assert.ok(text.includes(ALERT_OFFER_TEXT_DE), 'content has the German offer');
+      assert.ok(text.includes('create_price_alert') && text.includes('at most ONCE'), 'content has the directive');
+      assert.ok(offer.directive.includes('at most ONCE'));
+      if (p.name === 'openai') assert.ok(String(r.res.structuredContent!.tell_user).includes('create_price_alert'));
+      // the rest of the structured result is unchanged
+      const g = fx('b538', `golden-f2787be5/optimize_cart.${p.name}.json`).sc as Sc;
+      const { alert_offer: _o, ...rest } = r.res.structuredContent!;
+      if (p.name === 'openai') delete (rest as Sc).tell_user, delete (g as Sc).tell_user;
+      assert.deepEqual(rest, g);
+    } finally { restore(); }
+  });
+
+  test(`[on] ${p.name}: no offer when optimize_cart fails`, async () => {
+    const restore = on();
+    try {
+      const r = await callTool('optimize_cart', { eans: E }, p.opts, jsonRes(200, { success: false, error: 'missing_prices', missing_eans: [E[0]] }));
+      assert.ok(!r.res.content[0]!.text.includes('create_price_alert'));
+      assert.equal(r.res.structuredContent?.alert_offer, undefined);
+    } finally { restore(); }
+  });
+
+  test(`[on] ${p.name}: sends exactly the agreed request with the secret header; success text`, async () => {
+    const restore = on();
+    try {
+      const r = await callTool('create_price_alert', VALID, p.opts, jsonRes(200, { success: true, state: 'confirmation_sent', baselineTotal: 120.5, itemCount: 2, dropped: [] }));
+      const calls = r.seen.filter(s => s.url === '/api/alerts');
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0]!.method, 'POST');
+      assert.equal(calls[0]!.headers['x-bikefuchs-mcp'], SECRET);
+      assert.deepEqual(JSON.parse(calls[0]!.body), { email: MAIL, items: [{ ean: E[0], qty: 2 }, { ean: E[1], qty: 1 }], country: 'DE', targetTotal: 89.9, consent: true });
+      assert.equal(Object.keys(JSON.parse(calls[0]!.body)).length, 5);
+      assert.equal(r.res.isError ?? false, false);
+      assert.equal(r.res.content[0]!.text, `Fast geschafft: Wir haben eine Bestätigungsmail an ${MAIL} geschickt. Erst nach dem Klick darin ist der Preisalarm aktiv (Wunschpreis 89,90 €, läuft 90 Tage). Die E-Mail-Adresse ist nur dafür gespeichert und wird spätestens 30 Tage nach Ablauf oder Abmeldung gelöscht.`);
+      assert.equal(r.res.structuredContent!.state, 'confirmation_sent');
+      assert.equal(r.res.structuredContent!.message, r.res.content[0]!.text);
+    } finally { restore(); }
+  });
+
+  test(`[on] ${p.name}: already_pending and dropped items`, async () => {
+    const restore = on();
+    try {
+      const r = await callTool('create_price_alert', VALID, p.opts, jsonRes(200, { success: true, state: 'already_pending', baselineTotal: 1, itemCount: 1, dropped: ['Kette X'] }));
+      const t = r.res.content[0]!.text;
+      assert.ok(t.includes('bereits eine Bestätigungsmail') && t.includes('Kette X') && t.includes('90 Tage'));
+      assert.equal(r.res.structuredContent!.state, 'already_pending');
+      assert.deepEqual(r.res.structuredContent!.dropped, ['Kette X']);
+    } finally { restore(); }
+  });
+
+  test(`[on] ${p.name}: every error code maps to a German message (no API free text, no shop names)`, async () => {
+    const restore = on();
+    try {
+      const table: Array<[number, string, string]> = [
+        [400, 'invalid_email', ERROR_MESSAGES.invalid_email], [400, 'invalid_cart', ERROR_MESSAGES.invalid_cart],
+        [400, 'invalid_target', ERROR_MESSAGES.invalid_target], [400, 'consent_required', ERROR_MESSAGES.consent_required],
+        [422, 'no_offers', ERROR_MESSAGES.no_offers], [409, 'too_many_alerts', ERROR_MESSAGES.too_many_alerts],
+        [429, 'rate_limited', ERROR_MESSAGES.rate_limited], [503, 'limiter_unavailable', ERROR_MESSAGES.limiter_unavailable],
+        [502, 'mail_failed', ERROR_MESSAGES.mail_failed], [500, 'internal', ERROR_MESSAGES.internal],
+        [401, 'unauthorized', ERROR_MESSAGES.unavailable], [418, 'something_new', ERROR_MESSAGES.unavailable],
+      ];
+      for (const [status, code, expected] of table) {
+        const r = await callTool('create_price_alert', VALID, p.opts, jsonRes(status, { success: false, error: code, message: 'RAW FREE TEXT BIKE24 internal feed' }));
+        assert.equal(r.res.isError, true, code);
+        assert.equal(r.res.content[0]!.text, expected, code);
+        assert.equal(r.res.structuredContent!.message, expected, code);
+        assert.ok(!/RAW FREE TEXT|BIKE24|feed/i.test(r.res.content[0]!.text), code);
+      }
+      // 401 and unknown codes must not expose the code to the user
+      const r401 = await callTool('create_price_alert', VALID, p.opts, jsonRes(401, { success: false, error: 'invalid_email' }));
+      assert.equal(r401.res.content[0]!.text, ERROR_MESSAGES.unavailable);
+    } finally { restore(); }
+  });
+
+  test(`[on] ${p.name}: target_too_high mentions the best total`, async () => {
+    const restore = on();
+    try {
+      const r = await callTool('create_price_alert', VALID, p.opts, jsonRes(422, { success: false, error: 'target_too_high', message: 'x', bestTotal: 1234.5 }));
+      assert.equal(r.res.isError, true);
+      assert.ok(r.res.content[0]!.text.includes('1.234,50 €'));
+      assert.equal(r.res.structuredContent!.best_total, 1234.5);
+      assert.equal(r.res.structuredContent!.error_code, 'target_too_high');
+    } finally { restore(); }
+  });
+
+  test(`[on] ${p.name}: non-JSON body, network failure and missing secret ⇒ neutral message`, async () => {
+    const restore = on();
+    try {
+      const a = await callTool('create_price_alert', VALID, p.opts, () => new Response('<html>boom</html>', { status: 502, headers: { 'Content-Type': 'text/html' } }));
+      assert.equal(a.res.content[0]!.text, ERROR_MESSAGES.unavailable);
+      const b = await callTool('create_price_alert', VALID, p.opts, () => { throw new Error('ECONNRESET'); });
+      assert.equal(b.res.content[0]!.text, ERROR_MESSAGES.unavailable);
+    } finally { restore(); }
+    const r2 = setEnv({ [p.flag]: 'true', MCP_INTERNAL_SECRET: undefined });
+    try {
+      const c = await callTool('create_price_alert', VALID, p.opts);
+      assert.equal(c.seen.filter(s => s.url === '/api/alerts').length, 0, 'no secret ⇒ no call');
+      assert.equal(c.res.content[0]!.text, ERROR_MESSAGES.unavailable);
+    } finally { r2(); }
+  });
+
+  // ── 3. validation in the stub, before any call ──────────────────────────────────────────────────────────────────────
+  test(`[on] ${p.name}: invalid input never calls the main app`, async () => {
+    const restore = on();
+    try {
+      const bad: Array<[string, unknown]> = [
+        ['email no @', { ...VALID, email: 'nope' }], ['email empty', { ...VALID, email: '' }], ['email space', { ...VALID, email: 'a b@c.de' }],
+        ['email too long', { ...VALID, email: 'a'.repeat(250) + '@x.de' }],
+        ['items empty', { ...VALID, items: [] }], ['items 21', { ...VALID, items: Array.from({ length: 21 }, (_, i) => ({ ean: String(4000000000000 + i), qty: 1 })) }],
+        ['ean letters', { ...VALID, items: [{ ean: '12ab5678', qty: 1 }] }], ['ean short', { ...VALID, items: [{ ean: '1234567', qty: 1 }] }],
+        ['qty 0', { ...VALID, items: [{ ean: E[0], qty: 0 }] }], ['qty 100', { ...VALID, items: [{ ean: E[0], qty: 100 }] }], ['qty 1.5', { ...VALID, items: [{ ean: E[0], qty: 1.5 }] }],
+        ['country FR', { ...VALID, country: 'FR' }], ['country missing', { ...VALID, country: undefined }],
+        ['target 0', { ...VALID, targetTotal: 0 }], ['target negative', { ...VALID, targetTotal: -5 }], ['target string', { ...VALID, targetTotal: 'abc' }],
+        ['no consent', { ...VALID, user_consent: undefined }], ['consent false', { ...VALID, user_consent: false }],
+      ];
+      for (const [label, args] of bad) {
+        const r = await callTool('create_price_alert', args, p.opts);
+        assert.equal(r.seen.filter(s => s.url === '/api/alerts').length, 0, label);
+        assert.equal(r.res?.isError ?? true, true, label);
+      }
+    } finally { restore(); }
+  });
+
+  // ── 4. no e-mail / secret in logs ───────────────────────────────────────────────────────────────────────────────────
+  test(`[on] ${p.name}: neither e-mail nor secret appears in any log line (success, error, network failure)`, async () => {
+    const restore = on();
+    try {
+      const runs = [
+        await callTool('create_price_alert', VALID, p.opts, jsonRes(200, { success: true, state: 'confirmation_sent', baselineTotal: 1, itemCount: 2, dropped: [] })),
+        await callTool('create_price_alert', VALID, p.opts, jsonRes(400, { success: false, error: 'invalid_email', message: MAIL })),
+        await callTool('create_price_alert', VALID, p.opts, () => new Response(`bad ${MAIL} ${SECRET}`, { status: 500, headers: { 'Content-Type': 'text/plain' } })),
+        await callTool('create_price_alert', VALID, p.opts, () => { throw new Error(`fail ${MAIL} ${SECRET}`); }),
+        await callTool('create_price_alert', { ...VALID, email: 'nope' }, p.opts),
+      ];
+      const all = runs.flatMap(r => r.logs).join('\n');
+      assert.ok(all.includes('create_price_alert'), 'tool logs something');
+      assert.ok(!all.includes(MAIL) && !all.includes('tester.person') && !all.includes(SECRET), 'no PII/secret in logs');
+    } finally { restore(); }
+  });
+}
+
+// ── 5. pure helpers ───────────────────────────────────────────────────────────────────────────────────────────────────
+test('validateAlertInput: accepts a valid input, rejects out-of-range values with German text', () => {
+  assert.equal(validateAlertInput({ email: MAIL, items: [{ ean: E[0]!, qty: 99 }], country: 'AT', targetTotal: 0.01 }), null);
+  assert.equal(validateAlertInput({ email: MAIL, items: [{ ean: E[0]!, qty: 1 }], country: 'AT', targetTotal: Infinity }), ERROR_MESSAGES.invalid_target);
+});
+test('mapAlertResponse: 200 with an unknown state is not success', () => {
+  const o = mapAlertResponse(200, { success: true, state: 'weird' }, { email: MAIL, items: [{ ean: E[0]!, qty: 1 }], country: 'DE', targetTotal: 5 });
+  assert.equal(o.ok, false);
+});
