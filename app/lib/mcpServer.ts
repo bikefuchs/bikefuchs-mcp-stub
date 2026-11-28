@@ -1616,7 +1616,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
         // B-533 (flag per profile, default OFF): offer a price alert for exactly this cart. Present in
         // content AND structuredContent (B-468: some clients read only structuredContent).
         if (priceAlertEnabled(renderProfile)) {
-          const offer = buildAlertOffer(eans, country, result.totalCost);
+          const offer = buildAlertOffer(eans, country, result.totalCost, newsletterEnabled(renderProfile));
           const sc = structuredContent as Record<string, unknown>;
           sc.alert_offer = offer;
           if (renderProfile === 'openai' && typeof sc.tell_user === 'string') sc.tell_user = `${sc.tell_user} ${offer.directive}`;

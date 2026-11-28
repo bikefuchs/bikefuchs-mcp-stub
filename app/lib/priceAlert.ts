@@ -103,19 +103,21 @@ export function targetTooHighMessage(bestTotal: unknown): string {
 }
 
 export function successMessage(
-  state: 'confirmation_sent' | 'already_pending', email: string, targetTotal: number, dropped: string[],
+  state: 'confirmation_sent' | 'already_pending', email: string, targetTotal: number, dropped: string[], newsletter = false,
 ): string {
   const retention = `(Wunschpreis ${deNumber(targetTotal)} €, läuft 90 Tage). Die E-Mail-Adresse ist nur dafür gespeichert und wird spätestens 30 Tage nach Ablauf oder Abmeldung gelöscht.`;
   // already_pending: `targetTotal` here is the STORED target of the existing pending alert (not the one just requested).
   const head = state === 'already_pending'
     ? `Für diesen Warenkorb wartet bereits eine Bestätigungsmail an ${email}. Es gilt der Wunschpreis aus deiner ersten Anfrage: ${deNumber(targetTotal)} €. Erst nach dem Klick in der E-Mail ist der Preisalarm aktiv (läuft 90 Tage). Die E-Mail-Adresse ist nur dafür gespeichert und wird spätestens 30 Tage nach Ablauf oder Abmeldung gelöscht.`
-    : `Fast geschafft: Wir haben eine Bestätigungsmail an ${email} geschickt. Erst nach dem Klick darin ist der Preisalarm aktiv ${retention}`;
+    : newsletter
+      ? `Fast geschafft: Wir haben eine Bestätigungsmail an ${email} geschickt. Erst nach dem Klick darin ist der Preisalarm aktiv (Wunschpreis ${deNumber(targetTotal)} €, läuft 90 Tage). ${NEWSLETTER_CONFIRM_SENTENCE_DE} Für den Preisalarm speichern wir deine Adresse höchstens bis 30 Tage nach Ablauf oder Abmeldung, für die Neuigkeiten bis du sie abbestellst.`
+      : `Fast geschafft: Wir haben eine Bestätigungsmail an ${email} geschickt. Erst nach dem Klick darin ist der Preisalarm aktiv ${retention}`;
   return dropped.length
     ? `${head} Nicht im Alarm enthalten (aktuell nicht verfügbar): ${dropped.join(', ')}.`
     : head;
 }
 
-export const NEWSLETTER_CONFIRM_SENTENCE_DE = 'Mit dem Klick in der E-Mail bestätigst du auch die Neuigkeiten von Bikefuchs.';
+export const NEWSLETTER_CONFIRM_SENTENCE_DE = 'Mit dem Klick bestätigst du auch die Neuigkeiten von Bikefuchs.';
 
 // ── result mapping ───────────────────────────────────────────────────────────────────────────
 export interface AlertOutcome {
@@ -147,10 +149,8 @@ export function mapAlertResponse(status: number, body: unknown, input: AlertInpu
     // Stored target from the main app when present; fall back to the requested one so deploy order does not matter.
     const stored = typeof b.targetTotal === 'number' && Number.isFinite(b.targetTotal) && b.targetTotal > 0 ? b.targetTotal : null;
     const targetTotal = stored ?? input.targetTotal;
-    let message = successMessage(b.state, input.email.trim(), targetTotal, dropped);
-    // Newsletter: only when the user opted in via this request AND a fresh confirmation e-mail was sent
-    // (for already_pending the first request's consent applies, so we make no claim).
-    if (input.newsletterConsent === true && b.state === 'confirmation_sent') message += ` ${NEWSLETTER_CONFIRM_SENTENCE_DE}`;
+    // Newsletter wording only for a fresh confirmation e-mail with explicit opt-in (never for already_pending).
+    const message = successMessage(b.state, input.email.trim(), targetTotal, dropped, input.newsletterConsent === true && b.state === 'confirmation_sent');
     return {
       ok: true, message, label: b.state,
       structured: {
@@ -194,15 +194,17 @@ export const ALERT_TOOL_DESCRIPTION =
 
 /** Appended to the tool description only while B533_NEWSLETTER_MCP_ENABLED is ON. */
 export const NEWSLETTER_DESCRIPTION_ADDENDUM =
-  " Optional newsletter: AFTER the user has agreed to the alert, you may ask ONE separate, optional question (never before the alert consent, never bundled with it into one question), in German, e.g. " +
-  "\"Möchtest du außerdem gelegentlich Neuigkeiten von Bikefuchs per E-Mail bekommen? Das ist freiwillig und jederzeit abbestellbar.\" (paraphrase allowed). " +
-  "Set newsletter_consent=true only if the user explicitly says yes; otherwise leave it false. The alert is created regardless of the answer.";
+  " Offer the newsletter together with the price alert in the same message, as a separate optional choice. Set newsletter_consent true ONLY if the user explicitly said yes to the newsletter. Never ask again in a follow-up just to get a newsletter answer. The alert is created regardless of the newsletter answer.";
 export const NEWSLETTER_FIELD_DESCRIPTION =
-  "Optional. Set true ONLY if the user, after being asked separately, explicitly agreed to receive occasional news from Bikefuchs by e-mail. Never infer it from the price-alert consent. Default false.";
+  "Optional. Set true ONLY if the user explicitly said yes to receiving occasional news from Bikefuchs by e-mail. If the user only gives e-mail and target, or says nothing about news, set false. Never infer it from the price-alert consent. Default false.";
 
 // ── offer hint after optimize_cart ───────────────────────────────────────────────────────────
 export const ALERT_OFFER_TEXT_DE =
   'Soll ich dir einen kostenlosen Preisalarm stellen? Dann bekommst du eine E-Mail, sobald dieser Warenkorb inkl. Versand deinen Wunschpreis erreicht. Dafür bräuchte ich deine E-Mail-Adresse und deinen Wunschpreis. Du bestätigst den Alarm danach noch per Klick in einer E-Mail.';
+
+/** Offer text while B533_NEWSLETTER_MCP_ENABLED is ON: alert and newsletter offered together as two separate choices. */
+export const ALERT_OFFER_TEXT_NEWSLETTER_DE =
+  'Soll ich dir einen kostenlosen Preisalarm stellen? Dann bekommst du eine E-Mail, sobald dieser Warenkorb inkl. Versand deinen Wunschpreis erreicht. Dafür bräuchte ich deine E-Mail-Adresse und deinen Wunschpreis. Wenn du magst, schicken wir dir außerdem gelegentlich Neuigkeiten von Bikefuchs – freiwillig und jederzeit abbestellbar, sag einfach dazu, ob du das möchtest. Du bestätigst danach alles per Klick in einer E-Mail.';
 
 /** Same encoding as the main app's /warenkorb link (B-532 cartLink): qty omitted when 1. bikefuchs.com, not www (B-417). */
 export const ALERT_LINK_BASE = 'https://bikefuchs.com/preisalarm';
@@ -225,7 +227,7 @@ export interface AlertOffer {
   link: string;
 }
 
-export function buildAlertOffer(eans: string[], country: 'DE' | 'AT', currentTotal: number): AlertOffer {
+export function buildAlertOffer(eans: string[], country: 'DE' | 'AT', currentTotal: number, withNewsletter = false): AlertOffer {
   const counts = new Map<string, number>();
   for (const e of eans) counts.set(e, Math.min(99, (counts.get(e) ?? 0) + 1));
   const items = [...counts].map(([ean, qty]) => ({ ean, qty }));
@@ -233,7 +235,7 @@ export function buildAlertOffer(eans: string[], country: 'DE' | 'AT', currentTot
   return {
     tool: ALERT_TOOL_NAME,
     directive: alertOfferDirective(link),
-    offer_text: ALERT_OFFER_TEXT_DE,
+    offer_text: withNewsletter ? ALERT_OFFER_TEXT_NEWSLETTER_DE : ALERT_OFFER_TEXT_DE,
     items,
     country,
     current_total: Math.round(currentTotal * 100) / 100,

@@ -370,10 +370,12 @@ for (const p of PROFILES) {
 
 // ── 7. newsletter opt-in (B533_NEWSLETTER_MCP_ENABLED, default OFF) ───────────────────────────────────────────────────
 const NL_FLAG = 'B533_NEWSLETTER_MCP_ENABLED';
-const NL_SENTENCE = 'Mit dem Klick in der E-Mail bestätigst du auch die Neuigkeiten von Bikefuchs.';
+const NL_SENTENCE = 'Mit dem Klick bestätigst du auch die Neuigkeiten von Bikefuchs.';
+const NL_OFFER = 'Soll ich dir einen kostenlosen Preisalarm stellen? Dann bekommst du eine E-Mail, sobald dieser Warenkorb inkl. Versand deinen Wunschpreis erreicht. Dafür bräuchte ich deine E-Mail-Adresse und deinen Wunschpreis. Wenn du magst, schicken wir dir außerdem gelegentlich Neuigkeiten von Bikefuchs – freiwillig und jederzeit abbestellbar, sag einfach dazu, ob du das möchtest. Du bestätigst danach alles per Klick in einer E-Mail.';
+const NL_REPLY = (mail: string, t: string) => `Fast geschafft: Wir haben eine Bestätigungsmail an ${mail} geschickt. Erst nach dem Klick darin ist der Preisalarm aktiv (Wunschpreis ${t} €, läuft 90 Tage). Mit dem Klick bestätigst du auch die Neuigkeiten von Bikefuchs. Für den Preisalarm speichern wir deine Adresse höchstens bis 30 Tage nach Ablauf oder Abmeldung, für die Neuigkeiten bis du sie abbestellst.`;
 const NL_PINNED: Record<string, { bytes: number; sha256: string }> = {
-  'tools-list-nl.claude': { bytes: 30619, sha256: 'c9d17591b403480274fb898901a93585b288ab9ff36e654d5a02010ea98c4175' },
-  'tools-list-nl.openai': { bytes: 34125, sha256: '9b782ed465ea0aef368aaf261026fd544a265527eb9637182e49e9ccb7bb398a' },
+  'tools-list-nl.claude': { bytes: 30491, sha256: 'f7717e401533f63ffe4ac1146b1295a671c48ef500b8c6cfe79f246d630c8abf' },
+  'tools-list-nl.openai': { bytes: 33997, sha256: 'c816a7f8535abdcece8011a0e81f80584028d7c246aa5315e8b0bdc8845428db' },
 };
 const OK_BODY = { success: true, state: 'confirmation_sent', baselineTotal: 100, itemCount: 2, dropped: [], targetTotal: 89.9 };
 const alertCalls = (seen: Seen[]) => seen.filter(s => s.url === '/api/alerts');
@@ -404,7 +406,9 @@ for (const p of PROFILES) {
       assert.equal(t.inputSchema.properties.newsletter_consent.type, 'boolean');
       assert.equal(t.inputSchema.properties.newsletter_consent.default, false);
       assert.ok(!t.inputSchema.required.includes('newsletter_consent'));
-      assert.ok(t.description.includes('Möchtest du außerdem gelegentlich Neuigkeiten von Bikefuchs per E-Mail bekommen?'));
+      assert.ok(t.description.includes('Offer the newsletter together with the price alert in the same message, as a separate optional choice.'));
+      assert.ok(t.description.includes('Never ask again in a follow-up just to get a newsletter answer.'));
+      assert.ok(t.inputSchema.properties.newsletter_consent.description.startsWith('Optional. Set true ONLY if the user explicitly said yes to receiving occasional news'));
       assert.deepEqual(t.annotations, { title: 'Preisalarm stellen', readOnlyHint: false, destructiveHint: false, openWorldHint: true, idempotentHint: false });
       // every other tool is identical to the plain flag-ON baseline
       const on = fx('b533', `tools-list-on.${p.name}.json`).tools as Array<Sc>;
@@ -455,7 +459,8 @@ for (const p of PROFILES) {
       assert.deepEqual(body, { newsletterConsent: true, email: MAIL, items: VALID.items, country: 'DE', targetTotal: 89.9, consent: true });
       assert.equal(alertCalls(r.seen)[0]!.headers['x-bikefuchs-mcp'], SECRET);
       const text = r.res.content[0]!.text;
-      assert.equal(text, `${plain.res.content[0]!.text} ${NL_SENTENCE}`);
+      assert.equal(text, NL_REPLY(MAIL, '89,90'));
+      assert.notEqual(text, plain.res.content[0]!.text);
       assert.equal(r.res.structuredContent!.message, text);
       assert.deepEqual(Object.keys(r.res.structuredContent!).sort(), Object.keys(plain.res.structuredContent!).sort());
       assert.ok(!r.logs.join('\n').includes(MAIL));
@@ -470,6 +475,34 @@ for (const p of PROFILES) {
       const e = await callTool('create_price_alert', { ...VALID, newsletter_consent: true }, p.opts, jsonRes(429, { error: 'rate_limited' }));
       assert.equal(e.res.isError, true);
       assert.ok(!e.res.content[0]!.text.includes(NL_SENTENCE));
+    } finally { restore(); }
+  });
+
+  test(`[newsletter] ${p.name}: offer_text — newsletter flag ON gives the combined text, alert-only ON keeps today's text; rest of directive unchanged`, async () => {
+    const mk = (nl: string | undefined) => setEnv({ [p.flag]: 'true', [p.other]: undefined, [NL_FLAG]: nl, MCP_INTERNAL_SECRET: SECRET });
+    const run = async () => callTool('optimize_cart', { eans: [...E, E[0]!] }, p.opts, jsonRes(200, fx('b538', 'api-optimize-korbE_plain.json')));
+    let r1, r0;
+    let restore = mk(undefined);
+    try { r0 = await run(); } finally { restore(); }
+    restore = mk('true');
+    try { r1 = await run(); } finally { restore(); }
+    const o0 = r0.res.structuredContent!.alert_offer, o1 = r1.res.structuredContent!.alert_offer;
+    assert.equal(o0.offer_text, ALERT_OFFER_TEXT_DE);
+    assert.equal(o1.offer_text, NL_OFFER);
+    assert.ok(r1.res.content[0]!.text.includes(NL_OFFER) && !r1.res.content[0]!.text.includes(ALERT_OFFER_TEXT_DE));
+    assert.ok(r0.res.content[0]!.text.includes(ALERT_OFFER_TEXT_DE));
+    const { offer_text: _a, ...rest0 } = o0; const { offer_text: _b, ...rest1 } = o1;
+    assert.deepEqual(rest1, rest0, 'directive/items/link unchanged');
+  });
+
+  test(`[newsletter] ${p.name}: already_pending with consent true keeps the stored-target text; confirmation_sent with consent false ≡ today`, async () => {
+    const restore = setEnv({ [p.flag]: 'true', [p.other]: undefined, [NL_FLAG]: 'true', MCP_INTERNAL_SECRET: SECRET });
+    try {
+      const a = await callTool('create_price_alert', { ...VALID, newsletter_consent: true }, p.opts, jsonRes(200, { ...OK_BODY, state: 'already_pending', targetTotal: 170 }));
+      assert.equal(a.res.content[0]!.text, `Für diesen Warenkorb wartet bereits eine Bestätigungsmail an ${MAIL}. Es gilt der Wunschpreis aus deiner ersten Anfrage: 170,00 €. Erst nach dem Klick in der E-Mail ist der Preisalarm aktiv (läuft 90 Tage). Die E-Mail-Adresse ist nur dafür gespeichert und wird spätestens 30 Tage nach Ablauf oder Abmeldung gelöscht.`);
+      assert.equal(a.res.structuredContent!.message, a.res.content[0]!.text);
+      const f = await callTool('create_price_alert', { ...VALID, newsletter_consent: false }, p.opts, jsonRes(200, OK_BODY));
+      assert.equal(f.res.content[0]!.text, `Fast geschafft: Wir haben eine Bestätigungsmail an ${MAIL} geschickt. Erst nach dem Klick darin ist der Preisalarm aktiv (Wunschpreis 89,90 €, läuft 90 Tage). Die E-Mail-Adresse ist nur dafür gespeichert und wird spätestens 30 Tage nach Ablauf oder Abmeldung gelöscht.`);
     } finally { restore(); }
   });
 
