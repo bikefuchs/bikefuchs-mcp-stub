@@ -19,7 +19,7 @@ import { handlerLimitGate } from "./handlerLimit";
 import { displayShopName, displayShopInMessage } from './shopDisplayNames';
 import {
   ALERT_TOOL_NAME, ALERT_TOOL_TITLE, ALERT_TOOL_DESCRIPTION, ERROR_MESSAGES as ALERT_ERRORS, EMAIL_RE, MAX_TARGET,
-  priceAlertEnabled, validateAlertInput, buildAlertRequestBody, mapAlertResponse, networkFailureOutcome,
+  priceAlertEnabled, newsletterEnabled, NEWSLETTER_DESCRIPTION_ADDENDUM, NEWSLETTER_FIELD_DESCRIPTION, validateAlertInput, buildAlertRequestBody, mapAlertResponse, networkFailureOutcome,
   buildAlertOffer, alertOfferContent, type AlertInput,
 } from './priceAlert';
 
@@ -2247,11 +2247,12 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
 
   // ── B-533: create_price_alert (only registered while this profile's flag is ON) ──────────────
   if (priceAlertEnabled(renderProfile)) {
+    const withNewsletter = newsletterEnabled(renderProfile); // B-533 newsletter opt-in (own flag, default OFF)
     server.registerTool(
       ALERT_TOOL_NAME,
       {
         title: ALERT_TOOL_TITLE,
-        description: ALERT_TOOL_DESCRIPTION,
+        description: withNewsletter ? ALERT_TOOL_DESCRIPTION + NEWSLETTER_DESCRIPTION_ADDENDUM : ALERT_TOOL_DESCRIPTION,
         inputSchema: {
           email: z.string().min(6).max(254).regex(EMAIL_RE, "Must be an e-mail address").describe("The user's own e-mail address, typed by the user in this conversation. Never guess or reuse."),
           items: z
@@ -2265,6 +2266,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
           country: z.enum(["DE", "AT"]).describe("Country used for pricing and shipping (DE or AT)"),
           targetTotal: z.number().positive().max(MAX_TARGET).describe("Target total in EUR including shipping; the user is e-mailed when the cart reaches it."),
           user_consent: z.literal(true).describe("Must be true: the user explicitly agreed to create this alert and to be e-mailed."),
+          ...(withNewsletter ? { newsletter_consent: z.boolean().default(false).describe(NEWSLETTER_FIELD_DESCRIPTION) } : {}),
         },
         outputSchema: {
           success: z.boolean(),
@@ -2280,7 +2282,10 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
         annotations: { title: ALERT_TOOL_TITLE, readOnlyHint: false, destructiveHint: false, openWorldHint: true, idempotentHint: false },
       },
       async (args) => {
-        const input: AlertInput = { email: args.email, items: args.items, country: args.country, targetTotal: args.targetTotal };
+        const input: AlertInput = {
+          email: args.email, items: args.items, country: args.country, targetTotal: args.targetTotal,
+          ...(withNewsletter ? { newsletterConsent: (args as { newsletter_consent?: unknown }).newsletter_consent === true } : {}),
+        };
         // Defence in depth: same rules as the schema; invalid input never reaches the main app.
         const invalid = validateAlertInput(input) ?? (args.user_consent !== true ? ALERT_ERRORS.consent_required : null);
         const done = (o: { ok: boolean; message: string; structured: Record<string, unknown>; label: string }) => {
@@ -2298,7 +2303,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
           const res = await apiFetch("/api/alerts", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(buildAlertRequestBody(input)),
+            body: JSON.stringify(buildAlertRequestBody(input, withNewsletter)),
           }, 20000);
           let body: unknown = null;
           if ((res.headers.get("content-type") ?? "").includes("application/json")) {

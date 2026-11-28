@@ -19,6 +19,12 @@ export function priceAlertEnabled(profile: AlertProfile): boolean {
   return process.env[profile === 'openai' ? ALERT_FLAG_OPENAI : ALERT_FLAG_CLAUDE] === 'true';
 }
 
+/** B-533 newsletter opt-in (default OFF, exactly 'true'). Only effective where create_price_alert itself is enabled. */
+export const NEWSLETTER_FLAG = 'B533_NEWSLETTER_MCP_ENABLED';
+export function newsletterEnabled(profile: AlertProfile): boolean {
+  return priceAlertEnabled(profile) && process.env[NEWSLETTER_FLAG] === 'true';
+}
+
 export const ALERT_TOOL_NAME = 'create_price_alert';
 
 // ── input ────────────────────────────────────────────────────────────────────────────────────
@@ -32,6 +38,8 @@ export interface AlertInput {
   items: Array<{ ean: string; qty: number }>;
   country: 'DE' | 'AT';
   targetTotal: number;
+  /** Only set when the newsletter flag is ON; true only if the user agreed to the separate question. */
+  newsletterConsent?: boolean;
 }
 
 /** null = valid; otherwise a neutral German sentence (no input echoed back). */
@@ -50,8 +58,9 @@ export function validateAlertInput(i: { [K in keyof AlertInput]?: unknown }): st
 }
 
 /** Exactly the body the main app expects (consent is only true because the tool contract requires explicit agreement). */
-export function buildAlertRequestBody(i: AlertInput) {
+export function buildAlertRequestBody(i: AlertInput, withNewsletter = false) {
   return {
+    ...(withNewsletter ? { newsletterConsent: i.newsletterConsent === true } : {}),
     email: i.email.trim(),
     items: i.items.map(it => ({ ean: it.ean, qty: it.qty })),
     country: i.country,
@@ -106,6 +115,8 @@ export function successMessage(
     : head;
 }
 
+export const NEWSLETTER_CONFIRM_SENTENCE_DE = 'Mit dem Klick in der E-Mail bestätigst du auch die Neuigkeiten von Bikefuchs.';
+
 // ── result mapping ───────────────────────────────────────────────────────────────────────────
 export interface AlertOutcome {
   ok: boolean;
@@ -136,7 +147,10 @@ export function mapAlertResponse(status: number, body: unknown, input: AlertInpu
     // Stored target from the main app when present; fall back to the requested one so deploy order does not matter.
     const stored = typeof b.targetTotal === 'number' && Number.isFinite(b.targetTotal) && b.targetTotal > 0 ? b.targetTotal : null;
     const targetTotal = stored ?? input.targetTotal;
-    const message = successMessage(b.state, input.email.trim(), targetTotal, dropped);
+    let message = successMessage(b.state, input.email.trim(), targetTotal, dropped);
+    // Newsletter: only when the user opted in via this request AND a fresh confirmation e-mail was sent
+    // (for already_pending the first request's consent applies, so we make no claim).
+    if (input.newsletterConsent === true && b.state === 'confirmation_sent') message += ` ${NEWSLETTER_CONFIRM_SENTENCE_DE}`;
     return {
       ok: true, message, label: b.state,
       structured: {
@@ -177,6 +191,14 @@ export const ALERT_TOOL_DESCRIPTION =
   "(3) Pass the same EANs (one entry per distinct EAN, with its quantity) and country that were used in optimize_cart; only items with one exact EAN belong in it. " +
   "(4) The alert only becomes active after the user clicks the confirmation e-mail we send; tell the user this. " +
   "Relay the returned German message to the user; if the target is too high, suggest a lower target based on the best total in the message.";
+
+/** Appended to the tool description only while B533_NEWSLETTER_MCP_ENABLED is ON. */
+export const NEWSLETTER_DESCRIPTION_ADDENDUM =
+  " Optional newsletter: AFTER the user has agreed to the alert, you may ask ONE separate, optional question (never before the alert consent, never bundled with it into one question), in German, e.g. " +
+  "\"Möchtest du außerdem gelegentlich Neuigkeiten von Bikefuchs per E-Mail bekommen? Das ist freiwillig und jederzeit abbestellbar.\" (paraphrase allowed). " +
+  "Set newsletter_consent=true only if the user explicitly says yes; otherwise leave it false. The alert is created regardless of the answer.";
+export const NEWSLETTER_FIELD_DESCRIPTION =
+  "Optional. Set true ONLY if the user, after being asked separately, explicitly agreed to receive occasional news from Bikefuchs by e-mail. Never infer it from the price-alert consent. Default false.";
 
 // ── offer hint after optimize_cart ───────────────────────────────────────────────────────────
 export const ALERT_OFFER_TEXT_DE =

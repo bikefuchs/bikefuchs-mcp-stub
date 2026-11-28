@@ -367,3 +367,117 @@ for (const p of PROFILES) {
     });
   }
 }
+
+// ── 7. newsletter opt-in (B533_NEWSLETTER_MCP_ENABLED, default OFF) ───────────────────────────────────────────────────
+const NL_FLAG = 'B533_NEWSLETTER_MCP_ENABLED';
+const NL_SENTENCE = 'Mit dem Klick in der E-Mail bestätigst du auch die Neuigkeiten von Bikefuchs.';
+const NL_PINNED: Record<string, { bytes: number; sha256: string }> = {
+  'tools-list-nl.claude': { bytes: 30619, sha256: 'c9d17591b403480274fb898901a93585b288ab9ff36e654d5a02010ea98c4175' },
+  'tools-list-nl.openai': { bytes: 34125, sha256: '9b782ed465ea0aef368aaf261026fd544a265527eb9637182e49e9ccb7bb398a' },
+};
+const OK_BODY = { success: true, state: 'confirmation_sent', baselineTotal: 100, itemCount: 2, dropped: [], targetTotal: 89.9 };
+const alertCalls = (seen: Seen[]) => seen.filter(s => s.url === '/api/alerts');
+
+for (const p of PROFILES) {
+  test(`[newsletter] ${p.name}: newsletter flag alone (alert flag OFF) changes nothing`, async () => {
+    const restore = setEnv({ [p.flag]: undefined, [p.other]: undefined, [NL_FLAG]: 'true', MCP_INTERNAL_SECRET: SECRET });
+    try {
+      const live = JSON.stringify(await toolsList(p.opts), null, 1);
+      const key = `tools-list-main.${p.name}`;
+      assert.equal(sha(live), PINNED[key]!.sha256);
+    } finally { restore(); }
+  });
+
+  test(`[newsletter] ${p.name}: flag ON ⇒ pinned new baseline (bytes + sha256), optional field, annotations unchanged`, async () => {
+    const restore = setEnv({ [p.flag]: 'true', [p.other]: undefined, [NL_FLAG]: 'true', MCP_INTERNAL_SECRET: SECRET });
+    try {
+      const live = JSON.stringify(await toolsList(p.opts), null, 1);
+      const key = `tools-list-nl.${p.name}`;
+      const file = fs.readFileSync(path.join(__dirname, 'fixtures/b533', `${key}.json`));
+      assert.equal(file.length, NL_PINNED[key]!.bytes);
+      assert.equal(sha(file), NL_PINNED[key]!.sha256);
+      assert.equal(Buffer.byteLength(live), NL_PINNED[key]!.bytes);
+      assert.equal(sha(live), NL_PINNED[key]!.sha256);
+      const tools = JSON.parse(live).tools as Array<Sc>;
+      assert.equal(tools.length, 8);
+      const t = tools.find(x => x.name === 'create_price_alert')!;
+      assert.equal(t.inputSchema.properties.newsletter_consent.type, 'boolean');
+      assert.equal(t.inputSchema.properties.newsletter_consent.default, false);
+      assert.ok(!t.inputSchema.required.includes('newsletter_consent'));
+      assert.ok(t.description.includes('Möchtest du außerdem gelegentlich Neuigkeiten von Bikefuchs per E-Mail bekommen?'));
+      assert.deepEqual(t.annotations, { title: 'Preisalarm stellen', readOnlyHint: false, destructiveHint: false, openWorldHint: true, idempotentHint: false });
+      // every other tool is identical to the plain flag-ON baseline
+      const on = fx('b533', `tools-list-on.${p.name}.json`).tools as Array<Sc>;
+      for (const o of on.filter(x => x.name !== 'create_price_alert')) assert.deepEqual(tools.find(x => x.name === o.name), o);
+      // the output schema is unchanged
+      assert.deepEqual(t.outputSchema, on.find(x => x.name === 'create_price_alert')!.outputSchema);
+    } finally { restore(); }
+  });
+
+  test(`[newsletter] ${p.name}: flag OFF (alert ON) with newsletter_consent sent anyway ⇒ ignored, body has no newsletterConsent`, async () => {
+    const restore = setEnv({ [p.flag]: 'true', [p.other]: undefined, [NL_FLAG]: undefined, MCP_INTERNAL_SECRET: SECRET });
+    try {
+      const r = await callTool('create_price_alert', { ...VALID, newsletter_consent: true }, p.opts, jsonRes(200, OK_BODY));
+      assert.ok(!r.res.isError);
+      assert.ok(!('newsletterConsent' in JSON.parse(alertCalls(r.seen)[0]!.body)));
+      assert.ok(!r.res.content[0]!.text.includes(NL_SENTENCE));
+    } finally { restore(); }
+  });
+
+  test(`[newsletter] ${p.name}: flag ON — without field ⇒ forwards newsletterConsent:false, plain reply`, async () => {
+    const restore = setEnv({ [p.flag]: 'true', [p.other]: undefined, [NL_FLAG]: 'true', MCP_INTERNAL_SECRET: SECRET });
+    try {
+      const r = await callTool('create_price_alert', VALID, p.opts, jsonRes(200, OK_BODY));
+      assert.ok(!r.res.isError);
+      const body = JSON.parse(alertCalls(r.seen)[0]!.body);
+      assert.equal(body.newsletterConsent, false);
+      assert.equal(body.consent, true);
+      assert.ok(!r.res.content[0]!.text.includes(NL_SENTENCE));
+      assert.ok(!r.res.structuredContent!.message.includes(NL_SENTENCE));
+    } finally { restore(); }
+  });
+
+  test(`[newsletter] ${p.name}: flag ON — newsletter_consent:false ⇒ forwards false, plain reply`, async () => {
+    const restore = setEnv({ [p.flag]: 'true', [p.other]: undefined, [NL_FLAG]: 'true', MCP_INTERNAL_SECRET: SECRET });
+    try {
+      const r = await callTool('create_price_alert', { ...VALID, newsletter_consent: false }, p.opts, jsonRes(200, OK_BODY));
+      assert.equal(JSON.parse(alertCalls(r.seen)[0]!.body).newsletterConsent, false);
+      assert.ok(!r.res.content[0]!.text.includes(NL_SENTENCE));
+    } finally { restore(); }
+  });
+
+  test(`[newsletter] ${p.name}: flag ON — newsletter_consent:true ⇒ forwards true, sentence appended in content and structuredContent.message (no new fields)`, async () => {
+    const restore = setEnv({ [p.flag]: 'true', [p.other]: undefined, [NL_FLAG]: 'true', MCP_INTERNAL_SECRET: SECRET });
+    try {
+      const plain = await callTool('create_price_alert', VALID, p.opts, jsonRes(200, OK_BODY));
+      const r = await callTool('create_price_alert', { ...VALID, newsletter_consent: true }, p.opts, jsonRes(200, OK_BODY));
+      const body = JSON.parse(alertCalls(r.seen)[0]!.body);
+      assert.deepEqual(body, { newsletterConsent: true, email: MAIL, items: VALID.items, country: 'DE', targetTotal: 89.9, consent: true });
+      assert.equal(alertCalls(r.seen)[0]!.headers['x-bikefuchs-mcp'], SECRET);
+      const text = r.res.content[0]!.text;
+      assert.equal(text, `${plain.res.content[0]!.text} ${NL_SENTENCE}`);
+      assert.equal(r.res.structuredContent!.message, text);
+      assert.deepEqual(Object.keys(r.res.structuredContent!).sort(), Object.keys(plain.res.structuredContent!).sort());
+      assert.ok(!r.logs.join('\n').includes(MAIL));
+    } finally { restore(); }
+  });
+
+  test(`[newsletter] ${p.name}: consent true but errors / already_pending ⇒ no newsletter sentence`, async () => {
+    const restore = setEnv({ [p.flag]: 'true', [p.other]: undefined, [NL_FLAG]: 'true', MCP_INTERNAL_SECRET: SECRET });
+    try {
+      const a = await callTool('create_price_alert', { ...VALID, newsletter_consent: true }, p.opts, jsonRes(200, { ...OK_BODY, state: 'already_pending' }));
+      assert.ok(!a.res.content[0]!.text.includes(NL_SENTENCE));
+      const e = await callTool('create_price_alert', { ...VALID, newsletter_consent: true }, p.opts, jsonRes(429, { error: 'rate_limited' }));
+      assert.equal(e.res.isError, true);
+      assert.ok(!e.res.content[0]!.text.includes(NL_SENTENCE));
+    } finally { restore(); }
+  });
+
+  test(`[newsletter] ${p.name}: old client schema (no field) still works while flag ON`, async () => {
+    const restore = setEnv({ [p.flag]: 'true', [p.other]: undefined, [NL_FLAG]: 'true', MCP_INTERNAL_SECRET: SECRET });
+    try {
+      const r = await callTool('create_price_alert', VALID, p.opts, jsonRes(200, OK_BODY));
+      assert.equal(r.res.structuredContent!.success, true);
+    } finally { restore(); }
+  });
+}
