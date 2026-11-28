@@ -1247,9 +1247,6 @@
      },
      "best_total": {
       "type": "number"
-     },
-     "target_total": {
-      "type": "number"
      }
     },
     "required": [

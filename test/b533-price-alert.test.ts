@@ -193,7 +193,7 @@ for (const p of PROFILES) {
     } finally { restore(); }
   });
 
-  test(`[on] ${p.name}: already_pending shows the STORED target (verbatim text, structuredContent.target_total)`, async () => {
+  test(`[on] ${p.name}: already_pending shows the STORED target (verbatim text in content + structuredContent.message; no target_total field)`, async () => {
     const restore = on();
     try {
       // requested 165, stored 170 (the measured bug): the text must say 170,00
@@ -202,7 +202,8 @@ for (const p of PROFILES) {
       assert.equal(r.res.isError ?? false, false);
       assert.equal(r.res.content[0]!.text, expected);
       assert.equal(r.res.structuredContent!.message, expected);
-      assert.equal(r.res.structuredContent!.target_total, 170);
+      assert.ok(!('target_total' in r.res.structuredContent!));
+      assert.ok(r.res.structuredContent!.message.includes('170,00 €'));
       assert.ok(!r.res.content[0]!.text.includes('165'));
       // the request itself still carries the REQUESTED target
       assert.equal(JSON.parse(r.seen.find(x => x.url === '/api/alerts')!.body).targetTotal, 165);
@@ -214,11 +215,10 @@ for (const p of PROFILES) {
     try {
       const a = await callTool('create_price_alert', { ...VALID, targetTotal: 165 }, p.opts, jsonRes(200, { success: true, state: 'confirmation_sent', baselineTotal: 1, itemCount: 2, dropped: [], targetTotal: 165.5 }));
       assert.ok(a.res.content[0]!.text.includes('Wunschpreis 165,50 €'));
-      assert.equal(a.res.structuredContent!.target_total, 165.5);
+      assert.ok(!('target_total' in a.res.structuredContent!));
       // old main app (no targetTotal): confirmation_sent text unchanged, already_pending falls back to the input
       const b = await callTool('create_price_alert', { ...VALID, targetTotal: 165 }, p.opts, jsonRes(200, { success: true, state: 'confirmation_sent', baselineTotal: 1, itemCount: 2, dropped: [] }));
       assert.ok(b.res.content[0]!.text.includes('(Wunschpreis 165,00 €, läuft 90 Tage)'));
-      assert.equal(b.res.structuredContent!.target_total, 165);
       const c = await callTool('create_price_alert', { ...VALID, targetTotal: 165 }, p.opts, jsonRes(200, { success: true, state: 'already_pending', baselineTotal: 1, itemCount: 2, dropped: [] }));
       assert.ok(c.res.content[0]!.text.includes('Es gilt der Wunschpreis aus deiner ersten Anfrage: 165,00 €.'));
       // garbage values are ignored
@@ -346,9 +346,9 @@ test('mapAlertResponse: 200 with an unknown state is not success', () => {
 const sha = (b: string | Buffer) => createHash('sha256').update(b).digest('hex');
 const PINNED: Record<string, { bytes: number; sha256: string }> = {
   'tools-list-main.claude': { bytes: 24924, sha256: 'ffd1bc8d37567c4fcd4e7a8e5b0c2e21a1c16ecfbd6e4427f2421aea439e82d3' },
-  'tools-list-on.claude': { bytes: 29875, sha256: '45ff9b5c45cf214de15bf6e46eae25d4f847af44e878a33d5b2a3bda7c57766c' },
+  'tools-list-on.claude': { bytes: 29821, sha256: 'c64137281a82294e0b571163da65b4f4dd61e455fc6d1784c8e7888be7cfc610' },
   'tools-list-main.openai': { bytes: 28430, sha256: 'def9b1bcaa13e1b16cac0e241ee7e0f6d4480866d1a0af23320305847cd19c1f' },
-  'tools-list-on.openai': { bytes: 33381, sha256: '8de64f1ac8727fcc90378f3fcbb5cca1ef71101aa6fd2ba942f41dd16f58d1cc' },
+  'tools-list-on.openai': { bytes: 33327, sha256: '308ba45848f0694f39807a8e08c3700a6da2ceca09ed6233ce30a36805598a95' },
 };
 for (const p of PROFILES) {
   for (const mode of ['main', 'on'] as const) {

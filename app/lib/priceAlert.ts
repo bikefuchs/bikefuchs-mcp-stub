@@ -121,7 +121,6 @@ export interface AlertOutcome {
     item_count?: number;
     dropped?: string[];
     best_total?: number;
-    target_total?: number;
   };
   /** for tracking/logging only: state or error code, never PII */
   label: string;
@@ -141,7 +140,7 @@ export function mapAlertResponse(status: number, body: unknown, input: AlertInpu
     return {
       ok: true, message, label: b.state,
       structured: {
-        success: true, state: b.state, message, target_total: targetTotal,
+        success: true, state: b.state, message,
         ...(typeof b.baselineTotal === 'number' ? { baseline_total: b.baselineTotal } : {}),
         ...(typeof b.itemCount === 'number' ? { item_count: b.itemCount } : {}),
         ...(dropped.length ? { dropped } : {}),
