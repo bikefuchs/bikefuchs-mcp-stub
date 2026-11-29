@@ -16,6 +16,7 @@
     "test:b530": "node --import tsx --test test/b530-display-names.test.ts",
     "test:b538": "node --import tsx --test test/b538-guarantee-display.test.ts",
     "test:b533": "node --import tsx --test test/b533-price-alert.test.ts",
+    "test:b577": "node --import tsx --test test/b577-news-consent-ask.test.ts",
     "test:b573": "node --import tsx --test test/b573-block-generic-clients.test.ts",
     "test:b575": "node --import tsx --test test/b575-guarantee-output.test.ts",
     "test:b576": "node --import tsx --test test/b576-quantities.test.ts"

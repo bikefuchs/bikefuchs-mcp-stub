@@ -194,17 +194,25 @@ export const ALERT_TOOL_DESCRIPTION =
 
 /** Appended to the tool description only while B533_NEWSLETTER_MCP_ENABLED is ON. */
 export const NEWSLETTER_DESCRIPTION_ADDENDUM =
-  " Offer the newsletter together with the price alert in the same message, as a separate optional choice. Set newsletter_consent true ONLY if the user explicitly said yes to the newsletter. Never ask again in a follow-up just to get a newsletter answer. The alert is created regardless of the newsletter answer.";
+  " Bikefuchs news (Bikefuchs-Neuigkeiten): when you offer the alert, present THREE equal points in the same message: (a) the user's e-mail address, (b) the target total incl. shipping, and (c) the news question as a clear yes/no — \"Darf Bikefuchs dir gelegentlich Neuigkeiten per E-Mail schicken?\" — not as a footnote and not marked optional. " +
+  "Give ready-made answer forms in German so both decisions fit in one reply, e.g. \"ja, beides – 75 €, name@…\" or \"nur Preisalarm – 75 €, name@…\". " +
+  "Set newsletter_consent true ONLY if the user's reply explicitly refers to the news (e.g. \"beides\", \"Neuigkeiten ja\"); a bare \"ja\", or a reply with only price and e-mail, means false. " +
+  "Never ask a follow-up just to get the news answer. The alert is created regardless of the news answer. " +
+  "Say \"Neuigkeiten\", never \"Newsletter\", and do not promise deals, content or frequency. When the result message says nothing about news, do not add any statement about news or consent either.";
 export const NEWSLETTER_FIELD_DESCRIPTION =
-  "Optional. Set true ONLY if the user explicitly said yes to receiving occasional news from Bikefuchs by e-mail. If the user only gives e-mail and target, or says nothing about news, set false. Never infer it from the price-alert consent. Default false.";
+  "Optional. Set true ONLY if the user's reply explicitly agrees to receiving Bikefuchs news (Bikefuchs-Neuigkeiten) by e-mail, e.g. \"beides\" or \"Neuigkeiten ja\". A bare \"ja\", a reply with only e-mail and target, or no mention of news → false. Never infer it from the price-alert consent. Default false.";
 
 // ── offer hint after optimize_cart ───────────────────────────────────────────────────────────
 export const ALERT_OFFER_TEXT_DE =
   'Soll ich dir einen kostenlosen Preisalarm stellen? Dann bekommst du eine E-Mail, sobald dieser Warenkorb inkl. Versand deinen Wunschpreis erreicht. Dafür bräuchte ich deine E-Mail-Adresse und deinen Wunschpreis. Du bestätigst den Alarm danach noch per Klick in einer E-Mail.';
 
-/** Offer text while B533_NEWSLETTER_MCP_ENABLED is ON: alert and newsletter offered together as two separate choices. */
+/** Offer text while B533_NEWSLETTER_MCP_ENABLED is ON (B-577): e-mail, target and the news question are three equal points; ready-made answer forms fit both decisions in one reply. */
 export const ALERT_OFFER_TEXT_NEWSLETTER_DE =
-  'Soll ich dir einen kostenlosen Preisalarm stellen? Dann bekommst du eine E-Mail, sobald dieser Warenkorb inkl. Versand deinen Wunschpreis erreicht. Dafür bräuchte ich deine E-Mail-Adresse und deinen Wunschpreis. Wenn du magst, schicken wir dir außerdem gelegentlich Neuigkeiten von Bikefuchs – freiwillig und jederzeit abbestellbar, sag einfach dazu, ob du das möchtest. Du bestätigst danach alles per Klick in einer E-Mail.';
+  'Soll ich dir einen kostenlosen Preisalarm stellen? Dann schicken wir dir eine E-Mail, sobald dieser Warenkorb inkl. Versand deinen Wunschpreis erreicht. Dafür brauche ich drei Angaben: 1. deine E-Mail-Adresse, 2. deinen Wunschpreis inkl. Versand, 3. deine Antwort auf die Frage: Darf Bikefuchs dir gelegentlich Neuigkeiten per E-Mail schicken? (ja oder nein, jederzeit abbestellbar). Du kannst alles in einer Antwort geben, z. B. „ja, beides – 75 €, name@example.com“ oder „nur Preisalarm – 75 €, name@example.com“. Du bestätigst danach per Klick in einer E-Mail.';
+
+/** Appended to the offer directive only while the news flag is ON (content + structuredContent, B-468 pattern). */
+export const NEWS_OFFER_DIRECTIVE =
+  ' News consent (Bikefuchs-Neuigkeiten): present the e-mail address, the target total and the news yes/no question as three equal points in one message, using the answer forms from offer_text; say "Neuigkeiten", never "Newsletter"; set newsletter_consent true only if the reply explicitly refers to the news (a bare "ja" or only price + e-mail = false); never ask a follow-up just to get the news answer; do not promise deals, content or frequency; never tell the user they "did not consent" to news.';
 
 /** Same encoding as the main app's /warenkorb link (B-532 cartLink): qty omitted when 1. bikefuchs.com, not www (B-417). */
 export const ALERT_LINK_BASE = 'https://bikefuchs.com/preisalarm';
@@ -234,7 +242,7 @@ export function buildAlertOffer(eans: string[], country: 'DE' | 'AT', currentTot
   const link = alertLink(items, country);
   return {
     tool: ALERT_TOOL_NAME,
-    directive: alertOfferDirective(link),
+    directive: alertOfferDirective(link) + (withNewsletter ? NEWS_OFFER_DIRECTIVE : ''),
     offer_text: withNewsletter ? ALERT_OFFER_TEXT_NEWSLETTER_DE : ALERT_OFFER_TEXT_DE,
     items,
     country,

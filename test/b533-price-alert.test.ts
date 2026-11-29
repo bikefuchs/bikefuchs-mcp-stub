@@ -13,7 +13,7 @@ import path from 'node:path';
 import type { NextRequest } from 'next/server';
 import { handle } from '../app/lib/mcpServer';
 import { b575Golden } from './helpers/b575-golden';
-import { ERROR_MESSAGES, mapAlertResponse, validateAlertInput, ALERT_OFFER_TEXT_DE } from '../app/lib/priceAlert';
+import { ERROR_MESSAGES, mapAlertResponse, validateAlertInput, ALERT_OFFER_TEXT_DE, ALERT_OFFER_TEXT_NEWSLETTER_DE, NEWS_OFFER_DIRECTIVE } from '../app/lib/priceAlert';
 
 const HEADERS = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' };
 type Sc = Record<string, any>;
@@ -372,11 +372,11 @@ for (const p of PROFILES) {
 // ── 7. newsletter opt-in (B533_NEWSLETTER_MCP_ENABLED, default OFF) ───────────────────────────────────────────────────
 const NL_FLAG = 'B533_NEWSLETTER_MCP_ENABLED';
 const NL_SENTENCE = 'Mit dem Klick bestätigst du auch die Neuigkeiten von Bikefuchs.';
-const NL_OFFER = 'Soll ich dir einen kostenlosen Preisalarm stellen? Dann bekommst du eine E-Mail, sobald dieser Warenkorb inkl. Versand deinen Wunschpreis erreicht. Dafür bräuchte ich deine E-Mail-Adresse und deinen Wunschpreis. Wenn du magst, schicken wir dir außerdem gelegentlich Neuigkeiten von Bikefuchs – freiwillig und jederzeit abbestellbar, sag einfach dazu, ob du das möchtest. Du bestätigst danach alles per Klick in einer E-Mail.';
+const NL_OFFER = ALERT_OFFER_TEXT_NEWSLETTER_DE;
 const NL_REPLY = (mail: string, t: string) => `Fast geschafft: Wir haben eine Bestätigungsmail an ${mail} geschickt. Erst nach dem Klick darin ist der Preisalarm aktiv (Wunschpreis ${t} €, läuft 90 Tage). Mit dem Klick bestätigst du auch die Neuigkeiten von Bikefuchs. Für den Preisalarm speichern wir deine Adresse höchstens bis 30 Tage nach Ablauf oder Abmeldung, für die Neuigkeiten bis du sie abbestellst.`;
 const NL_PINNED: Record<string, { bytes: number; sha256: string }> = {
-  'tools-list-nl.claude': { bytes: 30491, sha256: 'f7717e401533f63ffe4ac1146b1295a671c48ef500b8c6cfe79f246d630c8abf' },
-  'tools-list-nl.openai': { bytes: 33997, sha256: 'c816a7f8535abdcece8011a0e81f80584028d7c246aa5315e8b0bdc8845428db' },
+  'tools-list-nl.claude': { bytes: 31232, sha256: '1ab48d5259118f284d9f1f238727d37f0e2122f0df35bb3ef3ab4e73f250a22e' },
+  'tools-list-nl.openai': { bytes: 34738, sha256: '3852805b1b953b99be4f31f9ccebc5bfe098cb591c8c5d47db8c7a7ff5d7670b' },
 };
 const OK_BODY = { success: true, state: 'confirmation_sent', baselineTotal: 100, itemCount: 2, dropped: [], targetTotal: 89.9 };
 const alertCalls = (seen: Seen[]) => seen.filter(s => s.url === '/api/alerts');
@@ -407,9 +407,9 @@ for (const p of PROFILES) {
       assert.equal(t.inputSchema.properties.newsletter_consent.type, 'boolean');
       assert.equal(t.inputSchema.properties.newsletter_consent.default, false);
       assert.ok(!t.inputSchema.required.includes('newsletter_consent'));
-      assert.ok(t.description.includes('Offer the newsletter together with the price alert in the same message, as a separate optional choice.'));
-      assert.ok(t.description.includes('Never ask again in a follow-up just to get a newsletter answer.'));
-      assert.ok(t.inputSchema.properties.newsletter_consent.description.startsWith('Optional. Set true ONLY if the user explicitly said yes to receiving occasional news'));
+      assert.ok(t.description.includes('THREE equal points in the same message'));
+      assert.ok(t.description.includes('Never ask a follow-up just to get the news answer.'));
+      assert.ok(t.inputSchema.properties.newsletter_consent.description.startsWith("Optional. Set true ONLY if the user's reply explicitly agrees to receiving Bikefuchs news"));
       assert.deepEqual(t.annotations, { title: 'Preisalarm stellen', readOnlyHint: false, destructiveHint: false, openWorldHint: true, idempotentHint: false });
       // every other tool is identical to the plain flag-ON baseline
       const on = fx('b533', `tools-list-on.${p.name}.json`).tools as Array<Sc>;
@@ -492,8 +492,9 @@ for (const p of PROFILES) {
     assert.equal(o1.offer_text, NL_OFFER);
     assert.ok(r1.res.content[0]!.text.includes(NL_OFFER) && !r1.res.content[0]!.text.includes(ALERT_OFFER_TEXT_DE));
     assert.ok(r0.res.content[0]!.text.includes(ALERT_OFFER_TEXT_DE));
-    const { offer_text: _a, ...rest0 } = o0; const { offer_text: _b, ...rest1 } = o1;
-    assert.deepEqual(rest1, rest0, 'directive/items/link unchanged');
+    const { offer_text: _a, directive: d0, ...rest0 } = o0; const { offer_text: _b, directive: d1, ...rest1 } = o1;
+    assert.deepEqual(rest1, rest0, 'items/link unchanged');
+    assert.equal(d1, d0 + NEWS_OFFER_DIRECTIVE, 'directive = today\'s directive + the B-577 news sentence');
   });
 
   test(`[newsletter] ${p.name}: already_pending with consent true keeps the stored-target text; confirmation_sent with consent false ≡ today`, async () => {
