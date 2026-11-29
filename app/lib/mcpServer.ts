@@ -13,7 +13,8 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import type { NextRequest } from "next/server";
 import { z } from "zod";
-import { trackMcpEvent } from "./tracking";
+import { trackMcpEvent, withClientKind } from "./tracking";
+import { b573Gate, classifyClientKind } from "./clientKind";
 import { recordCoverage, extractEansFromMcp, RL_SOURCE_HEADER } from "./rateLimit";
 import { handlerLimitGate } from "./handlerLimit";
 import { displayShopName, displayShopInMessage } from './shopDisplayNames';
@@ -2559,7 +2560,18 @@ function b514GetEarly405(req: NextRequest): Response | null {
   return new Response(null, { status: 405, headers: { Allow: 'POST, OPTIONS' } });
 }
 
+// B-573: every server-side MCP Umami event carries `clientKind` (claude | chatgpt |
+// generic-lib | other | unknown), derived in memory from the UA — see clientKind.ts. The
+// whole request runs inside the AsyncLocalStorage scope so tool handlers need no change.
 export async function handle(
+  req: NextRequest,
+  opts: { feedOnly: boolean; renderProfile?: RenderProfile },
+): Promise<Response> {
+  const kind = classifyClientKind(req.headers.get('user-agent'));
+  return withClientKind(kind, () => handleInner(req, opts));
+}
+
+async function handleInner(
   req: NextRequest,
   { feedOnly, renderProfile = 'claude' }: { feedOnly: boolean; renderProfile?: RenderProfile },
 ): Promise<Response> {
@@ -2575,6 +2587,21 @@ export async function handle(
 
   const early = await b477EarlyExit(req, { feedOnly, renderProfile });
   if (early) return early;
+
+  // B-573: refuse tools/call from generic HTTP libraries / empty UA (flag
+  // B573_BLOCK_GENERIC_CLIENTS === 'true', default OFF → byte-identical, no body read).
+  // initialize / notifications / tools/list / ping stay open for directory probes. Runs
+  // before the rate-limit gate and the server build: a refused call costs neither and
+  // records no coverage. The event carries tool + endpoint only — never the UA or IP.
+  const b573 = await b573Gate(req);
+  if (b573.response) {
+    trackMcpEvent('MCP Blocked Generic Client', {
+      tool: b573.blockedTool ?? 'unknown',
+      endpoint: feedOnly ? 'openai' : 'claude',
+    });
+    console.info(`[B573] blocked tools/call path=${req.nextUrl.pathname}`);
+    return b573.response;
+  }
 
   // B-497 Step 1: rate-limit gate moved into the handler, behind its own flag
   // (default off — middleware.ts remains the live gate until this flag flips in a
