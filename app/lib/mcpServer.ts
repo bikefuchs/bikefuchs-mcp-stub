@@ -416,6 +416,26 @@ function guaranteeItemTail(g: GuaranteeGroupApi | null, itemUrl: string, price: 
   return l ? ` — Shoppreis ${formatEuro(l.guaranteeOwnPrice)} → per Bestpreisgarantie anfragen: ${formatEuro(price)}` : null;
 }
 
+/**
+ * B-576: quantity of a merged product row. Only an EAN that appears EXACTLY ONCE in `rows` and has n > 1 in the API's
+ * `quantities` map is a merged row (price = unit × n). The old response shape (N identical rows, no map) and any list
+ * that still carries the EAN several times get 1, so a row is never mistaken for a multiple it is not.
+ */
+function rowQuantity(quantities: Record<string, number> | undefined, rows: ReadonlyArray<{ ean?: string }>, ean: string | undefined): number {
+  if (!quantities || !ean) return 1;
+  const n = quantities[ean];
+  if (!Number.isInteger(n) || n <= 1) return 1;
+  return rows.filter(r => r.ean === ean).length === 1 ? n : 1;
+}
+/** "2× " before the product name (German), nothing for a single piece. */
+const qtyPrefix = (n: number): string => (n > 1 ? `${n}× ` : '');
+/** " (2 × 14,81 €)" after a merged row's bold price — only when the unit price is exact to the cent. */
+function unitPriceNote(price: number, n: number): string {
+  if (n <= 1) return '';
+  const unit = Math.round((price / n) * 100) / 100;
+  return Math.round(unit * n * 100) === Math.round(price * 100) ? ` (${n} × ${formatEuro(unit)})` : '';
+}
+
 /** The request line under a claimed row: the API's text, linked to the competitor offer (own /go/ link, src=mcp). */
 function guaranteeClaimEntry(profile: RenderProfile, g: GuaranteeGroupApi, itemUrl: string, head: string, urlIndent: string): string {
   const claim = g.display.claimLines.find(c => c.guaranteeShopUrl === itemUrl);
@@ -1440,12 +1460,13 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
             : `\n**${displayShopName(order.shopName)}** — Artikel ${formatEuro(order.subtotal)} + Versand ${formatEuro(order.shippingCost)} = ${formatEuro(order.total)}\n`;
           for (const item of order.products) {
             const itemLink = buildGoUrl(DISPLAY_NAME_TO_SLUG[order.shopName] ?? null, item.ean ?? null, 'optimize_cart', item.url);
+            const q = rowQuantity(data.quantities, order.products, item.ean);
             md += productEntry(
               renderProfile,
               `  - `,
-              `${item.productName} — ${displayShopName(order.shopName)}`,
+              `${qtyPrefix(q)}${item.productName} — ${displayShopName(order.shopName)}`,
               itemLink,
-              guaranteeItemTail(gHere, item.url, item.price) ?? ` — **${formatEuro(item.price)}**`,
+              guaranteeItemTail(gHere, item.url, item.price) ?? ` — **${formatEuro(item.price)}**${unitPriceNote(item.price, q)}`,
               `    `,
             ) + (gHere ? guaranteeClaimEntry(renderProfile, gHere, item.url, `    ↳ `, `       `) : ``) + `\n`;
           }
@@ -1499,12 +1520,13 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
           const ssoSlug = DISPLAY_NAME_TO_SLUG[sso.shop] ?? null;
           for (const item of sso.items ?? []) {
             const itemLink = buildGoUrl(ssoSlug, item.ean ?? null, 'single_shop_item', item.url);
+            const q = rowQuantity(data.quantities, sso.items ?? [], item.ean);
             md += productEntry(
               renderProfile,
               `  - `,
-              `${item.productName} — ${displayShopName(sso.shop)}`,
+              `${qtyPrefix(q)}${item.productName} — ${displayShopName(sso.shop)}`,
               itemLink,
-              guaranteeItemTail(gBox, item.url, item.price) ?? ` — **${formatEuro(item.price)}**`,
+              guaranteeItemTail(gBox, item.url, item.price) ?? ` — **${formatEuro(item.price)}**${unitPriceNote(item.price, q)}`,
               `    `,
             ) + (gBox ? guaranteeClaimEntry(renderProfile, gBox, item.url, `    ↳ `, `       `) : ``) + `\n`;
           }
@@ -1518,7 +1540,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
             md += productEntry(
               renderProfile,
               `- `,
-              `${item.productName} — ${displayShopName(order.shopName)}`,
+              `${qtyPrefix(rowQuantity(data.quantities, order.products, item.ean))}${item.productName} — ${displayShopName(order.shopName)}`,
               itemLink,
               ``,
             ) + `\n`;
@@ -1535,7 +1557,8 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
           subtotal: order.subtotal,
           shipping: order.shippingCost,
           items: order.products.map(item => ({
-            name: item.productName,
+            // B-576: the outputSchema has no quantity field (and may not change) → the quantity rides in the name text.
+            name: `${qtyPrefix(rowQuantity(data.quantities, order.products, item.ean))}${item.productName}`,
             ean: item.ean,
             price: item.price,
             affiliate_url: buildGoUrl(DISPLAY_NAME_TO_SLUG[order.shopName] ?? null, item.ean ?? null, 'optimize_cart', item.url),
@@ -1562,7 +1585,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
                 delta_euro: round2(deltaEuro),
                 message: `Lieber alles in einem Shop und weniger Pakete? Bestell alles bei ${displayShopName(sso.shop)} für ${formatEuro(total)} – ${singleShopNur(deltaPercent)}+${formatEuro(deltaEuro)} (ca. +${formatPercent(deltaPercent)}) teurer.`,
                 items: (sso.items ?? []).map(it => ({
-                  name: it.productName,
+                  name: `${qtyPrefix(rowQuantity(data.quantities, sso.items ?? [], it.ean))}${it.productName}`,
                   ean: it.ean,
                   price: round2(it.price),
                   affiliate_url: buildGoUrl(ssoSlug, it.ean ?? null, 'single_shop_item', it.url),
@@ -2868,6 +2891,9 @@ interface OptimizeFromEansResult {
   // B-538: set ONLY when the request carried guaranteeDisplay and the main app evaluated the guarantee.
   // object = the joker REPLACED the optimum; null = it did not. Absent ⇒ render exactly as before.
   guaranteeApplied?: GuaranteeAppliedApi | null;
+  // B-576 (main app B-574): present ONLY when a repeated EAN was merged into one order row. The row's price is then
+  // unit × qty and the row itself carries no quantity. Absent (older main app, or no repeated EAN) ⇒ rows are N single items.
+  quantities?: Record<string, number>;
 }
 
 interface ResolveResult {
