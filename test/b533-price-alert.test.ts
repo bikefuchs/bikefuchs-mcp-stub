@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import type { NextRequest } from 'next/server';
 import { handle } from '../app/lib/mcpServer';
+import { b575Golden } from './helpers/b575-golden';
 import { ERROR_MESSAGES, mapAlertResponse, validateAlertInput, ALERT_OFFER_TEXT_DE } from '../app/lib/priceAlert';
 
 const HEADERS = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' };
@@ -81,7 +82,7 @@ for (const p of PROFILES) {
   test(`[off] ${p.name}: optimize_cart ≡ f2787be5 golden (text + structuredContent), no offer`, async () => {
     const restore = setEnv({ [p.flag]: undefined, MCP_INTERNAL_SECRET: SECRET });
     try {
-      const g = fx('b538', `golden-f2787be5/optimize_cart.${p.name}.json`);
+      const g = b575Golden(fx('b538', `golden-f2787be5/optimize_cart.${p.name}.json`), p.name);
       const r = await callTool('optimize_cart', { eans: E }, p.opts, jsonRes(200, fx('b538', 'api-optimize-korbE_plain.json')));
       assert.equal(r.res.content[0]!.text, g.text);
       assert.deepEqual(r.res.structuredContent, g.sc);

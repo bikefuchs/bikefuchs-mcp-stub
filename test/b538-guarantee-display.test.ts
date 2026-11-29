@@ -51,20 +51,22 @@ async function call(tool: string, args: Record<string, unknown>, api: unknown, o
 }
 const optimize = (eans: string[], api: unknown, p: typeof PROFILES[number]) => call('optimize_cart', { eans }, api, p.opts);
 const bestPrice = (api: unknown, p: typeof PROFILES[number]) => call('get_best_price', { ean: D[0] }, api, p.opts);
+
+import { b575Golden } from './helpers/b575-golden';
 const NOTE_RE = /^The Maciag Offroad lines marked 'per Bestpreisgarantie anfragen' are price-guarantee requests, not guaranteed prices: the shop reviews each request itself\. Show the competitor link for each such line and give the 'ohne Anpassung' total next to the adjusted total\.$/;
 const NOTE = "The Maciag Offroad lines marked 'per Bestpreisgarantie anfragen' are price-guarantee requests, not guaranteed prices: the shop reviews each request itself. Show the competitor link for each such line and give the 'ohne Anpassung' total next to the adjusted total.";
 
 // ── no guarantee ⇒ byte-identical to the unchanged stub (golden files made by f2787be5) ──────────────────────────────
 for (const p of PROFILES) {
   test(`[off] ${p.name}: optimize_cart without a guarantee ≡ f2787be5 output (text + structuredContent)`, async () => {
-    const g = fx(`golden-f2787be5/optimize_cart.${p.name}.json`);
+    const g = b575Golden(fx(`golden-f2787be5/optimize_cart.${p.name}.json`), p.name);
     const r = await optimize(E, fx('api-optimize-korbE_plain.json'), p);
     assert.equal(r.isError, false);
     assert.equal(r.text, g.text);
     assert.deepEqual(r.sc, g.sc);
   });
   test(`[off] ${p.name}: guaranteeApplied:null (evaluated, joker did not win) ≡ f2787be5 output`, async () => {
-    const g = fx(`golden-f2787be5/optimize_cart.${p.name}.json`);
+    const g = b575Golden(fx(`golden-f2787be5/optimize_cart.${p.name}.json`), p.name);
     const r = await optimize(E, { ...fx('api-optimize-korbE_plain.json'), guaranteeApplied: null }, p);
     assert.equal(r.text, g.text);
     assert.deepEqual(r.sc, g.sc);
@@ -96,14 +98,14 @@ for (const p of PROFILES) {
     assert.equal(r.isError, false, 'structuredContent must validate against the declared outputSchema');
     const t = r.text.replace(/\u00a0/g, ' '); // formatEuro uses a no-break space before €
     assert.ok(t.includes('Am günstigsten: alles bei Maciag Offroad per Bestpreisgarantie – in 1 Paket.'));
-    assert.ok(t.includes('**Maciag Offroad** — Artikel 137,84 € + Versand 0,00 € + Versandausgleich Bestpreisgarantie 2,95 € = 140,79 €'), 'Artikel 137,84 + Versand 0 + Versandausgleich 2,95 = 140,79');
+    assert.ok(t.includes('**Maciag Offroad** — Artikel 137,84 € + Versand 0,00 € · Versandausgleich Bestpreisgarantie +2,95 € = 140,79 €'), 'Artikel 137,84 + Versand 0 + Versandausgleich 2,95 = 140,79');
     for (const s of [
       'per Bestpreisgarantie anfragen · günstiger bei ROSE Bikes: 19,95 € + 2,95 € Versand (für alle 3 ROSE Bikes-Artikel)',
       'per Bestpreisgarantie anfragen · günstiger bei ROSE Bikes: 34,95 €',
       'per Bestpreisgarantie anfragen · günstiger bei ROSE Bikes: 24,95 €',
       'So geht’s: Auf der Produktseite bei Maciag „Bestpreisgarantie“ wählen und den Link zum günstigeren Angebot eintragen – vor dem Kauf oder bis 5 Tage danach.',
       '* Erwarteter Maximalpreis, wenn Maciag Offroad deine Bestpreisanfrage annimmt. Der Shop prüft jede Anfrage selbst; ohne Anpassung kostet die Bestellung 164,34 €.',
-      '**Total cost: 140,79 €**',
+      '**Gesamtkosten: 140,79 €**',
     ]) assert.ok(t.includes(s), s);
     for (const e of E.slice(0, 3)) assert.ok(t.includes(`https://bikefuchs.com/go/rose-bikes/${e}?src=mcp&loc=guarantee_competitor`), `competitor link for ${e}`);
     assert.ok(!t.includes('src=website') && !t.includes('competitorGoUrl'));
@@ -142,7 +144,7 @@ test('[D] claude: Bike-Discount + bike-components references, links built from s
   assert.ok(r.text.includes('https://bikefuchs.com/go/bike-discount/4055184043202?src=mcp&loc=guarantee_competitor'));
   assert.ok(r.text.includes('https://bikefuchs.com/go/bike-components/5056286974486?src=mcp&loc=guarantee_competitor'));
   assert.ok(r.text.includes('günstiger bei Bike-Discount: 14,99 € + 4,49 € Versand') && r.text.includes('günstiger bei bike-components: 42,99 € + 4,99 € Versand'));
-  assert.ok(r.text.replace(/\u00a0/g, ' ').includes('Artikel 57,98 € + Versand 4,95 € + Versandausgleich Bestpreisgarantie 4,53 € = 67,46 €'), 'the CEO cart: 57,98 + 4,95 + 4,53 = 67,46');
+  assert.ok(r.text.replace(/\u00a0/g, ' ').includes('Artikel 57,98 € + Versand 4,95 € · Versandausgleich Bestpreisgarantie +4,53 € = 67,46 €'), 'the CEO cart: 57,98 + 4,95 + 4,53 = 67,46');
   assert.equal(r.sc!.guarantee.reason, 'fewer_non_affiliate_packages');
 });
 
@@ -211,20 +213,20 @@ for (const p of PROFILES) {
 }
 // ── Phase 1b: total line shows shipping and Versandausgleich separately ────────────────────────────────────────────────
 const NB = /\u00a0/g;
-const totalLine = (t: string) => t.replace(NB, ' ').split('\n').find(l => l.startsWith('**Total cost:'))!;
+const totalLine = (t: string) => t.replace(NB, ' ').split('\n').find(l => l.startsWith('**Gesamtkosten:'))!;
 for (const p of PROFILES) {
   test(`[1b] ${p.name}: Korb E / Korb D / negative adjustment — separate amounts, shipping + adjustment = totalShipping`, async () => {
     const cases: Array<[string, string[], string, number, number]> = [
-      [p.name === 'openai' ? 'api-optimize-korbE_openai.json' : 'api-optimize-korbE.json', E, '(incl. 0,00 € shipping · Versandausgleich Bestpreisgarantie +2,95 €)', 0, 2.95],
-      ['api-optimize-korbD.json', D, '(incl. 4,95 € shipping · Versandausgleich Bestpreisgarantie +4,53 €)', 4.95, 4.53],
-      ['api-optimize-korbE_negadj.json', E, '(incl. 0,00 € shipping · Versandausgleich Bestpreisgarantie \u22121,50 €)', 0, -1.5],
+      [p.name === 'openai' ? 'api-optimize-korbE_openai.json' : 'api-optimize-korbE.json', E, '(inkl. 0,00 € Versand · Versandausgleich Bestpreisgarantie +2,95 €)', 0, 2.95],
+      ['api-optimize-korbD.json', D, '(inkl. 4,95 € Versand · Versandausgleich Bestpreisgarantie +4,53 €)', 4.95, 4.53],
+      ['api-optimize-korbE_negadj.json', E, '(inkl. 0,00 € Versand · Versandausgleich Bestpreisgarantie \u22121,50 €)', 0, -1.5],
     ];
     for (const [f, eans, want, ship, adj] of cases) {
       const api = fx(f);
       const r = await optimize(eans, api, p);
       assert.equal(r.isError, false, f);
       assert.ok(totalLine(r.text).includes(want), `${f}: ${totalLine(r.text)}`);
-      assert.ok(!totalLine(r.text).includes('incl. ' + (Math.round(api.result.totalShipping * 100) / 100).toFixed(2).replace('.', ',') + ' € shipping)'), 'no combined figure');
+      assert.ok(!totalLine(r.text).includes('inkl. ' + (Math.round(api.result.totalShipping * 100) / 100).toFixed(2).replace('.', ',') + ' € Versand)'), 'no combined figure');
       assert.equal(r.sc!.guarantee.shipping, ship);
       assert.equal(r.sc!.guarantee.shipping_adjustment, adj);
       assert.equal(Math.round((r.sc!.guarantee.shipping + r.sc!.guarantee.shipping_adjustment) * 100), Math.round(api.result.totalShipping * 100), 'shipping + adjustment = totalShipping to the cent');
@@ -234,7 +236,7 @@ for (const p of PROFILES) {
     const api = fx('api-optimize-korbE.json');
     api.guaranteeApplied.shippingAdjustment = 0;
     const r = await optimize(E, api, p);
-    assert.ok(totalLine(r.text).includes(`(incl. 2,95 € shipping)`), totalLine(r.text));
+    assert.ok(totalLine(r.text).includes(`(inkl. 2,95 € Versand)`), totalLine(r.text));
   });
 }
 

@@ -195,7 +195,7 @@ for (const [label, opts] of [['/mcp', CLAUDE], ['/mcp/openai', OPENAI]] as Array
     const r = await call({ optimize: OPTIMIZE }, 'optimize_cart', { eans: [EAN1, EAN2] }, opts);
     assert.ok(!r.isError, r.text);
     assertWebsiteNames('optimize_cart', r.text, r.sc, opts);
-    assert.ok(r.text.includes('**ROSE Bikes** — products') && r.text.includes('**fahrrad-teile.shop** — products'));
+    assert.ok(r.text.includes('**ROSE Bikes** — Artikel') && r.text.includes('**fahrrad-teile.shop** — Artikel'));
     assert.ok(r.text.includes('Lieber alles aus einem Shop? ROSE Bikes'));
     const used = (r.sc.optimization.shops_used as Sc[]).map(s => s.shop);
     assert.deepEqual(used, ['ROSE Bikes', 'fahrrad-teile.shop']);

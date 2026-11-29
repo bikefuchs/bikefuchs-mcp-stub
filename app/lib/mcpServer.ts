@@ -397,9 +397,23 @@ function guaranteeOrderLine(order: { subtotal: number; shippingCost: number; tot
   const adj = g.display.shippingAdjustmentLine;
   if (adj) {
     const m = /^(.*?)\s([+−-])([\d.,]+ €)$/.exec(adj);
-    line += m ? ` ${m[2] === '+' ? '+' : '−'} ${m[1]} ${m[3]}` : ` + ${adj}`;
+    // B-575: label first, then the amount with its own sign — the same "Versandausgleich Bestpreisgarantie +4,03 €"
+    // shape as the website and the total line (it used to print the sign as an operator: "− Versandausgleich … 0,96 €").
+    line += m ? ` · ${m[1]} ${m[2] === '+' ? '+' : '−'}${m[3]}` : ` · ${adj}`;
   }
   return `${line} = ${formatEuro(order.total)}`;
+}
+
+/** B-575: model-facing (English) — the model must not recompute totals / single-shop alternatives itself. */
+export const B575_NO_OWN_MATH =
+  "All totals, shipping amounts, savings and single-shop alternatives above are final figures computed by Bikefuchs — quote them as shown and never recalculate or adjust them yourself. " +
+  "'Shoppreis' is what the shop actually charges; the price after 'per Bestpreisgarantie anfragen' is only the requested price and applies only if the shop accepts the request. " +
+  "If the user asks for a combination that is not shown (e.g. everything from one shop), do not estimate it from the figures above: take each item's price at that shop from get_best_price, get that shop's shipping for the summed cart value from get_shipping_breakdown (shop, country, cart_value), and label the result as a rough calculation without Bestpreisgarantie adjustments.";
+
+/** B-575: the item line of a price-guarantee row — the shop's own price AND the requested price, nothing bold. null = not a guarantee row. */
+function guaranteeItemTail(g: GuaranteeGroupApi | null, itemUrl: string, price: number): string | null {
+  const l = g?.claimedLines.find(x => x.guaranteeShopUrl === itemUrl);
+  return l ? ` — Shoppreis ${formatEuro(l.guaranteeOwnPrice)} → per Bestpreisgarantie anfragen: ${formatEuro(price)}` : null;
 }
 
 /** The request line under a claimed row: the API's text, linked to the competitor offer (own /go/ link, src=mcp). */
@@ -1404,10 +1418,10 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
         const gApplied = data.guaranteeApplied ?? null;
         const gBox = result.singleShopOption?.guarantee ?? null;
         const gNote = gApplied ? guaranteeNote(gApplied.shopName) : gBox ? guaranteeNote(gBox.shopName) : '';
-        let md = `## Cart Optimization (${country})\n\n`;
+        let md = `## Warenkorb-Optimierung (${country})\n\n`;
 
         if (data.eans_skipped?.length) {
-          md += `⚠️ No shops found for EAN(s): ${data.eans_skipped.join(", ")} — these products may not be carried by any supported shop.\n\n`;
+          md += `⚠️ Keine Shops gefunden für EAN(s): ${data.eans_skipped.join(", ")} — diese Produkte führt möglicherweise kein unterstützter Shop.\n\n`;
         }
         if (data.not_available_eans?.length) {
           md += `ℹ️ Folgende EANs sind in keinem unterstützten Shop verfügbar: ${data.not_available_eans.join(", ")}\n\n`;
@@ -1417,13 +1431,13 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
           md += `⚠️  Note: Prices for some shops weren't available yet for EAN(s): ${eans_to_refresh.join(", ")}. For the most accurate result, call get_best_price for these EANs first, then call optimize_cart again: ${eans_to_refresh.join(", ")}\n\n`;
         }
 
-        md += `### Optimal Shop Split\n`;
+        md += `### Optimale Shop-Aufteilung\n`;
         if (gApplied?.display.recommendation) md += `${gApplied.display.recommendation}\n`;
         for (const order of result.orders) {
           const gHere = gApplied && order.shopName === gApplied.shopName ? gApplied : null;
           md += gHere
             ? `\n**${displayShopName(order.shopName)}** — ${guaranteeOrderLine(order, gHere)}\n`
-            : `\n**${displayShopName(order.shopName)}** — products ${formatEuro(order.subtotal)} + shipping ${formatEuro(order.shippingCost)} = ${formatEuro(order.total)}\n`;
+            : `\n**${displayShopName(order.shopName)}** — Artikel ${formatEuro(order.subtotal)} + Versand ${formatEuro(order.shippingCost)} = ${formatEuro(order.total)}\n`;
           for (const item of order.products) {
             const itemLink = buildGoUrl(DISPLAY_NAME_TO_SLUG[order.shopName] ?? null, item.ean ?? null, 'optimize_cart', item.url);
             md += productEntry(
@@ -1431,7 +1445,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
               `  - `,
               `${item.productName} — ${displayShopName(order.shopName)}`,
               itemLink,
-              ` — **${formatEuro(item.price)}**`,
+              guaranteeItemTail(gHere, item.url, item.price) ?? ` — **${formatEuro(item.price)}**`,
               `    `,
             ) + (gHere ? guaranteeClaimEntry(renderProfile, gHere, item.url, `    ↳ `, `       `) : ``) + `\n`;
           }
@@ -1452,19 +1466,19 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
         }
 
         const baselineLabel = result.baselineType === 'source_shops'
-          ? "vs. your selected shops"
-          : "vs. buying each item at its cheapest individual shop";
+          ? "ggü. deinen gewählten Shops"
+          : "ggü. dem Einzelkauf jedes Artikels beim jeweils günstigsten Shop";
 
         // B-538 Phase 1b: with an applied guarantee whose adjustment is not 0 (in cents), show the
         // orders' own shipping and the Versandausgleich as two separate amounts.
         const ordersShipping = result.orders.reduce((a: number, o: { shippingCost: number }) => a + o.shippingCost, 0);
         const adjCents = gApplied ? Math.round(gApplied.shippingAdjustment * 100) : 0;
         const shippingPart = adjCents !== 0
-          ? `incl. ${formatEuro(ordersShipping)} shipping · Versandausgleich Bestpreisgarantie ${adjCents > 0 ? '+' : '\u2212'}${formatEuro(Math.abs(adjCents) / 100)}`
-          : `incl. ${formatEuro(result.totalShipping)} shipping`;
-        md += `\n**Total cost: ${formatEuro(result.totalCost)}** (${shippingPart})`;
+          ? `inkl. ${formatEuro(ordersShipping)} Versand · Versandausgleich Bestpreisgarantie ${adjCents > 0 ? '+' : '\u2212'}${formatEuro(Math.abs(adjCents) / 100)}`
+          : `inkl. ${formatEuro(result.totalShipping)} Versand`;
+        md += `\n**Gesamtkosten: ${formatEuro(result.totalCost)}** (${shippingPart})`;
         if (result.savings !== null && result.savings > 0) {
-          md += ` *(saves ${formatEuro(result.savings)}${result.savingsPercent !== null ? ` / ${formatPercent(result.savingsPercent)}` : ""} ${baselineLabel})*`;
+          md += ` *(spart ${formatEuro(result.savings)}${result.savingsPercent !== null ? ` / ${formatPercent(result.savingsPercent)}` : ""} ${baselineLabel})*`;
         }
         md += "\n";
 
@@ -1490,7 +1504,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
               `  - `,
               `${item.productName} — ${displayShopName(sso.shop)}`,
               itemLink,
-              ` — **${formatEuro(item.price)}**`,
+              guaranteeItemTail(gBox, item.url, item.price) ?? ` — **${formatEuro(item.price)}**`,
               `    `,
             ) + (gBox ? guaranteeClaimEntry(renderProfile, gBox, item.url, `    ↳ `, `       `) : ``) + `\n`;
           }
@@ -1585,7 +1599,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
                 : undefined,
               ...(excludedStale ? { excluded_stale_offers: { ...excludedStale, shops: excludedStale.shops.map(n => displayShopName(n)) } } : {}),
               disclosure: footer(renderProfile),
-              tell_user: PILOT_TELL_USER_OPTIMIZE_CART + (gNote ? ` ${gNote}` : ''),
+              tell_user: PILOT_TELL_USER_OPTIMIZE_CART + ` ${B575_NO_OWN_MATH}` + (gNote ? ` ${gNote}` : ''),
               ...(gApplied ? { guarantee: guaranteeStructured(gApplied, result.totalCost, ordersShipping) } : {}),
               savings: result.savings !== null
                 ? {
@@ -1622,13 +1636,13 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
           sc.alert_offer = offer;
           if (renderProfile === 'openai' && typeof sc.tell_user === 'string') sc.tell_user = `${sc.tell_user} ${offer.directive}`;
           return {
-            ...mcpText(md + (gNote ? `\n${gNote}\n` : "") + "\n" + linksDirective(renderProfile) + DISCLOSURE_DIRECTIVE + alertOfferContent(offer) + footer(renderProfile)),
+            ...mcpText(md + (gNote ? `\n${gNote}\n` : "") + `\n${B575_NO_OWN_MATH}\n` + "\n" + linksDirective(renderProfile) + DISCLOSURE_DIRECTIVE + alertOfferContent(offer) + footer(renderProfile)),
             structuredContent,
           };
         }
 
         return {
-          ...mcpText(md + (gNote ? `\n${gNote}\n` : "") + "\n" + linksDirective(renderProfile) + DISCLOSURE_DIRECTIVE + footer(renderProfile)),
+          ...mcpText(md + (gNote ? `\n${gNote}\n` : "") + `\n${B575_NO_OWN_MATH}\n` + "\n" + linksDirective(renderProfile) + DISCLOSURE_DIRECTIVE + footer(renderProfile)),
           structuredContent,
         };
       } catch (err) {

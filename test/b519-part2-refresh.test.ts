@@ -187,7 +187,7 @@ for (const [label, opts] of PROFILES) {
     assert.equal(r.calls, 2);
     assert.ok(!r.out.result!.isError);
     assert.ok(!('excluded_stale_offers' in r.out.result!.structuredContent!));
-    assert.match(r.out.result!.content[0]!.text, /\*\*Total cost: 47,98\s€\*\*/);
+    assert.match(r.out.result!.content[0]!.text, /\*\*Gesamtkosten: 47,98\s€\*\*/);
     assert.ok(!r.out.result!.content[0]!.text.includes('Nicht berücksichtigt'));
   });
 

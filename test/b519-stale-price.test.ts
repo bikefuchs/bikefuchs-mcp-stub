@@ -207,7 +207,7 @@ for (const [label, opts] of [
       assert.equal(text.split('\n').filter((l) => l === expected).length, 1);
       // after the shop list, before the total line
       assert.ok(text.indexOf(expected) > text.indexOf('**BOC24**'));
-      assert.ok(text.indexOf(expected) < text.indexOf('**Total cost'));
+      assert.ok(text.indexOf(expected) < text.indexOf('**Gesamtkosten'));
     }));
 
   test(`[k] optimize_cart ${label} flag ON without excluded_stale_offers: nothing added`, () =>
