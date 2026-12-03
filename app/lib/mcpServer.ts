@@ -13,9 +13,11 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import type { NextRequest } from "next/server";
 import { z } from "zod";
-import { trackMcpEvent, withClientKind } from "./tracking";
+import { trackMcpEvent, beginMcpEvent, flushPendingMcpEvents, joinEans, goLinkSessionParams, withMcpContext } from "./tracking";
+import { peekBody, buildAnalyticsContext, needsBodyPeek, issueSessionIdEnabled, diagEnabled, withIssuedSessionId } from "./sessionAnalytics";
+import { b581DiagRequest, b581DiagIssued } from "./b581Diag"; // B581-DIAG (remove before merge)
+import { randomUUID } from "node:crypto";
 import { b573Gate, classifyClientKind } from "./clientKind";
-import { diagEnabled, issueSessionIdEnabled, b581DiagRequest, isInitializeRequest, withIssuedSessionId } from "./b581Diag"; // B-581 (temporary measurement)
 import { recordCoverage, extractEansFromMcp, RL_SOURCE_HEADER } from "./rateLimit";
 import { handlerLimitGate } from "./handlerLimit";
 import { displayShopName, displayShopInMessage } from './shopDisplayNames';
@@ -476,12 +478,20 @@ function guaranteeStructured(g: GuaranteeAppliedApi, totalCost: number, shipping
   };
 }
 
+// B-581: the /go/ links carry the anonymous session id (`s`) and, for internal test traffic only,
+// `i=1`, so "Go Click … MCP" joins the session. Both are '' when the feature has nothing to add
+// (no salt configured, no token) — the link is then byte-identical to before.
 function buildGoUrl(shopId: string | null, ean: string | null, toolName: string, readyLink?: string | null): string {
+  const extra = goLinkSessionParams();
   if (shopId && ean && /^\d{8,14}$/.test(ean)) {
     const slug = INTERNAL_ID_TO_SLUG[shopId] ?? shopId;
-    return `${GO_LINK_HOST}/go/${slug}/${ean}?src=mcp&loc=${toolName}`;
+    return `${GO_LINK_HOST}/go/${slug}/${ean}?src=mcp&loc=${toolName}${extra}`;
   }
-  return readyLink && isTrustedGoLink(readyLink) ? readyLink : "";
+  if (readyLink && isTrustedGoLink(readyLink)) {
+    // Plain string append (not URLSearchParams) so the main app's own encoding is never rewritten.
+    return extra ? `${readyLink}${readyLink.includes('?') ? extra : `?${extra.slice(1)}`}` : readyLink;
+  }
+  return "";
 }
 
 // ── B-529: shop states (in stock / out of stock / not found) ─────────────────────────────────
@@ -957,7 +967,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
       annotations: toolAnnotations('Search Bike Products', renderProfile),
     },
     async ({ q, country, in_stock, max_results, shop, max_price, category }) => {
-      trackMcpEvent("MCP Search", { query: q });
+      const searchEvent = beginMcpEvent("MCP Search", { query: q }); // B-581: result props are added once known
       console.info(`[MCP] search_product: q="${q}" country=${country} in_stock=${in_stock} max=${max_results}${shop ? ` shop=${shop}` : ''}${max_price !== undefined ? ` max_price=${max_price}` : ''}${category ? ` category=${category}` : ''}`);
       try {
         const params = new URLSearchParams({
@@ -988,6 +998,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
         // requested max_results. The input zod schema is unchanged (no reconnect).
         // On the claude profile `results` === `filtered`, so output is byte-identical to main.
         const results = renderProfile === 'openai' ? filtered.slice(0, 8) : filtered;
+        searchEvent.add({ result_count: results.length, result_eans: joinEans(results.map(p => p.ean), 10).value });
 
         if (results.length === 0) {
           // Genuinely empty vs. could-not-look. Same shape, opposite meaning.
@@ -1374,7 +1385,8 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
       annotations: toolAnnotations('Optimize Shopping Cart', renderProfile),
     },
     async ({ eans, country }) => {
-      trackMcpEvent("MCP Optimize Cart", { product_count: eans.length, country });
+      const ocEans = joinEans(eans, 20);
+      trackMcpEvent("MCP Optimize Cart", { product_count: eans.length, country, eans: ocEans.value, ...(ocEans.truncated ? { eans_truncated: "true" } : {}) });
       console.info(`[MCP] optimize_cart: ${eans.length} EAN(s) country=${country}`);
       try {
         // B-519 part 2: the 'stale_prices' recovery case (scraping-shop freshness gate) is NOT retried —
@@ -2098,7 +2110,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
       annotations: toolAnnotations('Resolve Product URL', renderProfile),
     },
     async ({ url, country }) => {
-      trackMcpEvent("MCP Resolve", { url });
+      const resolveEvent = beginMcpEvent("MCP Resolve", { url });
       console.info(`[MCP] resolve_product: url=${url} country=${country}`);
       // B-404: read per call (exact "true" only).
       const b404 = b404StubReasonsEnabled();
@@ -2239,6 +2251,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
           return mcpError(`Could not resolve product: this URL is not from a supported shop.${footer(renderProfile)}`);
         }
 
+        if (data.ean) resolveEvent.add({ result_ean: joinEans([data.ean], 1).value });
         const stockIcon = data.in_stock ? "✅ In stock" : "❌ Out of stock";
         // Only ever emit a /go/ affiliate link — never the raw shop URL. When no
         // shop_id (link empty), render the title without a hyperlink.
@@ -2606,11 +2619,26 @@ export async function handle(
   opts: { feedOnly: boolean; renderProfile?: RenderProfile },
 ): Promise<Response> {
   const kind = classifyClientKind(req.headers.get('user-agent'));
-  // B-581: both gates default OFF — with them unset this is exactly the B-573 path (two env reads).
-  if (diagEnabled()) await b581DiagRequest(req.clone());
-  const issue = issueSessionIdEnabled() && (await isInitializeRequest(req.clone()));
-  const res = await withClientKind(kind, () => handleInner(req, opts));
-  return issue ? withIssuedSessionId(res) : res;
+  // B-581: the body is read (a clone) only when something needs it — salt configured, session-id
+  // issuing on, or the preview diagnostic. Otherwise this is exactly the B-573 path.
+  const peek = needsBodyPeek() ? await peekBody(req) : null;
+  if (peek && diagEnabled()) await b581DiagRequest(req, peek); // B581-DIAG (remove before merge)
+  const ctx = buildAnalyticsContext(req, kind, peek ?? { methods: [], isInitialize: false, metaShapes: [] });
+  return withMcpContext(ctx, async () => {
+    try {
+      const res = await handleInner(req, opts);
+      // B-581: issue an Mcp-Session-Id on a successful initialize (flag B581_ISSUE_SESSION_ID === 'true').
+      // Stateless: nothing is stored and no later request is validated against it.
+      if (peek?.isInitialize && issueSessionIdEnabled()) {
+        const issued = randomUUID();
+        if (diagEnabled()) b581DiagIssued(issued); // B581-DIAG (remove before merge)
+        return withIssuedSessionId(res, issued);
+      }
+      return res;
+    } finally {
+      flushPendingMcpEvents();
+    }
+  });
 }
 
 async function handleInner(
