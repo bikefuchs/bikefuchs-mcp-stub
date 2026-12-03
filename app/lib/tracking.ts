@@ -94,6 +94,8 @@ function contextProps(): Record<string, string> {
     ...(c?.sid ? { sid: c.sid } : {}),
     ...(c?.internal ? { internal: "true" } : {}),
     ...(c?.uaFamily ? { uaFamily: c.uaFamily } : {}),
+    // Preview deployments share the production Umami website id; mark their events so analysis can drop them.
+    ...(process.env.VERCEL_ENV === "preview" ? { env: "preview" } : {}),
   };
 }
 

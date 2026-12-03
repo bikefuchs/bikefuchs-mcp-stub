@@ -129,7 +129,9 @@ export function needsBodyPeek(): boolean {
 }
 
 export function issueSessionIdEnabled(): boolean {
-  return process.env.B581_ISSUE_SESSION_ID === 'true';
+  // B581-DIAG (remove the `|| diagEnabled()` before merge): preview deployments issue the id without
+  // needing an env var, so the echo test works on the bare preview. Production needs the explicit flag.
+  return process.env.B581_ISSUE_SESSION_ID === 'true' || diagEnabled();
 }
 
 /** Preview deployments only (VERCEL_ENV === 'preview'); production can never log the diagnostic. */

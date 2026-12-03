@@ -325,3 +325,20 @@ test('[m] privacy: no B-581 prop is ever the raw UA, IP, session id or token', a
   }
   assert.ok(!all.includes('"uid"'), 'no uid exists in this build');
 });
+
+test('[n] preview deployments mark their events env=preview and issue the session id without a flag; production does not', async () => {
+  setEnv({ VERCEL_ENV: 'preview' });
+  umamiBodies.length = 0;
+  const init = await handle(post('/mcp', INITIALIZE), CLAUDE);
+  assert.match(init.headers.get('mcp-session-id') ?? '', /^[0-9a-f-]{36}$/);
+  await handle(post('/mcp', toolCall('get_shop_info', {})), CLAUDE);
+  const pv = (await events()).find((e) => e.name === 'MCP Shop Info')!;
+  assert.equal(pv.data.env, 'preview');
+  setEnv({ VERCEL_ENV: 'production' });
+  umamiBodies.length = 0;
+  const init2 = await handle(post('/mcp', INITIALIZE), CLAUDE);
+  assert.equal(init2.headers.get('mcp-session-id'), null);
+  await handle(post('/mcp', toolCall('get_shop_info', {})), CLAUDE);
+  const pr = (await events()).find((e) => e.name === 'MCP Shop Info')!;
+  assert.ok(!('env' in pr.data));
+});
