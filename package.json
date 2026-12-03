@@ -19,7 +19,8 @@
     "test:b577": "node --import tsx --test test/b577-news-consent-ask.test.ts",
     "test:b573": "node --import tsx --test test/b573-block-generic-clients.test.ts",
     "test:b575": "node --import tsx --test test/b575-guarantee-output.test.ts",
-    "test:b576": "node --import tsx --test test/b576-quantities.test.ts"
+    "test:b576": "node --import tsx --test test/b576-quantities.test.ts",
+    "test:b581": "node --import tsx --test test/b581-session-analytics.test.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.11.0",
