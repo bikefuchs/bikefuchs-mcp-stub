@@ -15,6 +15,7 @@ import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { trackMcpEvent, withClientKind } from "./tracking";
 import { b573Gate, classifyClientKind } from "./clientKind";
+import { diagEnabled, issueSessionIdEnabled, b581DiagRequest, isInitializeRequest, withIssuedSessionId } from "./b581Diag"; // B-581 (temporary measurement)
 import { recordCoverage, extractEansFromMcp, RL_SOURCE_HEADER } from "./rateLimit";
 import { handlerLimitGate } from "./handlerLimit";
 import { displayShopName, displayShopInMessage } from './shopDisplayNames';
@@ -2605,7 +2606,11 @@ export async function handle(
   opts: { feedOnly: boolean; renderProfile?: RenderProfile },
 ): Promise<Response> {
   const kind = classifyClientKind(req.headers.get('user-agent'));
-  return withClientKind(kind, () => handleInner(req, opts));
+  // B-581: both gates default OFF — with them unset this is exactly the B-573 path (two env reads).
+  if (diagEnabled()) await b581DiagRequest(req.clone());
+  const issue = issueSessionIdEnabled() && (await isInitializeRequest(req.clone()));
+  const res = await withClientKind(kind, () => handleInner(req, opts));
+  return issue ? withIssuedSessionId(res) : res;
 }
 
 async function handleInner(
