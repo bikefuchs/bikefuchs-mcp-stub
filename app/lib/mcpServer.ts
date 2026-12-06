@@ -16,6 +16,7 @@ import { z } from "zod";
 import { trackMcpEvent, beginMcpEvent, flushPendingMcpEvents, joinEans, goLinkSessionParams, withMcpContext } from "./tracking";
 import { peekBody, buildAnalyticsContext, needsBodyPeek, issueSessionIdEnabled, diagEnabled, withIssuedSessionId } from "./sessionAnalytics";
 import { b581DiagRequest, b581DiagIssued } from "./b581Diag"; // B581-DIAG (remove before merge)
+import { mcpAnalyticsEnabled } from "./analyticsFlag";
 import { randomUUID } from "node:crypto";
 import { b573Gate, classifyClientKind } from "./clientKind";
 import { recordCoverage, extractEansFromMcp, RL_SOURCE_HEADER } from "./rateLimit";
@@ -1386,7 +1387,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
     },
     async ({ eans, country }) => {
       const ocEans = joinEans(eans, 20);
-      trackMcpEvent("MCP Optimize Cart", { product_count: eans.length, country, eans: ocEans.value, ...(ocEans.truncated ? { eans_truncated: "true" } : {}) });
+      trackMcpEvent("MCP Optimize Cart", { product_count: eans.length, country, ...(mcpAnalyticsEnabled() ? { eans: ocEans.value, ...(ocEans.truncated ? { eans_truncated: "true" } : {}) } : {}) });
       console.info(`[MCP] optimize_cart: ${eans.length} EAN(s) country=${country}`);
       try {
         // B-519 part 2: the 'stale_prices' recovery case (scraping-shop freshness gate) is NOT retried —
@@ -2620,14 +2621,14 @@ export async function handle(
 ): Promise<Response> {
   const kind = classifyClientKind(req.headers.get('user-agent'));
   // B-581: the body is read (a clone) only when something needs it — salt configured, session-id
-  // issuing on, or the preview diagnostic. Otherwise this is exactly the B-573 path.
+  // analytics flag on, or the preview diagnostic. Otherwise this is exactly the B-573 path.
   const peek = needsBodyPeek() ? await peekBody(req) : null;
   if (peek && diagEnabled()) await b581DiagRequest(req, peek); // B581-DIAG (remove before merge)
-  const ctx = buildAnalyticsContext(req, kind, peek ?? { methods: [], isInitialize: false, metaShapes: [] });
+  const ctx = buildAnalyticsContext(req, kind, peek ?? { methods: [], isInitialize: false, metaShapes: [] }, opts.feedOnly ? 'openai' : 'claude');
   return withMcpContext(ctx, async () => {
     try {
       const res = await handleInner(req, opts);
-      // B-581: issue an Mcp-Session-Id on a successful initialize (flag B581_ISSUE_SESSION_ID === 'true').
+      // B-581: issue an Mcp-Session-Id on a successful initialize (flag B581_MCP_ANALYTICS_ENABLED === 'true').
       // Stateless: nothing is stored and no later request is validated against it.
       if (peek?.isInitialize && issueSessionIdEnabled()) {
         const issued = randomUUID();

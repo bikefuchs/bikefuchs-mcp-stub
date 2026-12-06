@@ -8,18 +8,24 @@
  * Raw values (the _meta session id, the Mcp-Session-Id header, the token, the UA, the IP) are read in
  * memory, hashed/compared and dropped. Nothing here logs, stores or returns one.
  *
- * Everything is inert until its env var exists: no B581_SID_SALT → sid_source "none" and the body is
- * not even parsed; no B581_INTERNAL_TOKEN → never internal; B581_ISSUE_SESSION_ID !== 'true' → no
- * response header is added.
+ *   uid          16 hex chars = HMAC-SHA256(FIXED key B581_UID_KEY, "openai_subject:<raw subject>"), ChatGPT only
+ *                (CEO decision 1: not rotating, so returning users are countable; never linked to anything else)
+ *
+ * Everything is inert unless B581_MCP_ANALYTICS_ENABLED === 'true' (analyticsFlag.ts). With it on:
+ * no B581_SID_SALT → no sid; no B581_UID_KEY → no uid; no B581_INTERNAL_TOKEN → never internal.
  */
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { McpAnalyticsContext } from './tracking';
 import type { ClientKind } from './clientKind';
-import { UA_FAMILY_ENABLED, uaFamily } from './uaFamily';
+import { uaFamily } from './uaFamily';
+import { mcpAnalyticsEnabled } from './analyticsFlag';
 
 export const MCP_SESSION_HEADER = 'mcp-session-id';
 // Shape check for any id we hash (UUIDs, opaque tokens). Rejects whitespace, control chars and absurd lengths.
 const ID_RE = /^[A-Za-z0-9._:~-]{8,200}$/;
+// openai/subject looks like "v1/<opaque>" — same idea, '/', '+' and '=' allowed.
+const SUBJECT_RE = /^[A-Za-z0-9._:~/+=-]{8,300}$/;
+export const OPENAI_SUBJECT_HEADER = 'x-openai-subject';
 
 export function hmacHex(secret: string, value: string, len: number): string {
   return createHmac('sha256', secret).update(value).digest('hex').slice(0, len);
@@ -31,6 +37,8 @@ export interface BodyPeek {
   isInitialize: boolean;
   /** params._meta["openai/session"] of the first message that carries one (raw, in memory only). */
   metaSession?: string;
+  /** params._meta["openai/subject"] of the first message that carries one (raw, in memory only; hashed into uid). */
+  metaSubject?: string;
   /** Shape (key/type/length, never values) of every params._meta in the body — used by the preview diagnostic only. */
   metaShapes: Array<{ method: string; shapes: MetaShape[] }>;
 }
@@ -71,6 +79,8 @@ export async function peekBody(req: Request): Promise<BodyPeek> {
       });
       const s = (meta as Record<string, unknown>)['openai/session'];
       if (peek.metaSession === undefined && typeof s === 'string' && ID_RE.test(s)) peek.metaSession = s;
+      const subj = (meta as Record<string, unknown>)['openai/subject'];
+      if (peek.metaSubject === undefined && typeof subj === 'string' && SUBJECT_RE.test(subj)) peek.metaSubject = subj;
     }
   }
   peek.isInitialize = !Array.isArray(body) && peek.methods[0] === 'initialize';
@@ -89,6 +99,22 @@ export function deriveSid(
   const h = sources.headerSession;
   if (h && ID_RE.test(h)) return { sid: hmacHex(salt, `mcp_session:${h}`, 12), sidSource: 'mcp_session' };
   return { sidSource: 'none' };
+}
+
+/**
+ * uid (ChatGPT only — the caller passes the subject only for that family): fixed-key HMAC of the
+ * openai/subject (header x-openai-subject first, else _meta). No key → no uid. The raw subject is
+ * hashed here and dropped.
+ */
+export function deriveUid(
+  sources: { headerSubject?: string | null; metaSubject?: string },
+  key: string | undefined,
+): string | undefined {
+  if (!key) return undefined;
+  const h = sources.headerSubject;
+  const raw = h && SUBJECT_RE.test(h) ? h : sources.metaSubject;
+  if (!raw || !SUBJECT_RE.test(raw)) return undefined;
+  return hmacHex(key, `openai_subject:${raw}`, 16);
 }
 
 /** Constant-time compare (digests of equal length, so no length leak and no early exit). */
@@ -110,28 +136,43 @@ export function isInternalRequest(url: string): boolean {
   }
 }
 
-export function buildAnalyticsContext(req: Request, kind: ClientKind, peek: BodyPeek): McpAnalyticsContext {
+export function buildAnalyticsContext(
+  req: Request,
+  kind: ClientKind,
+  peek: BodyPeek,
+  endpoint: 'claude' | 'openai' = 'claude',
+): McpAnalyticsContext {
+  // Flag OFF: the B-573 context — clientKind only; tracking.ts then emits exactly the old event.
+  if (!mcpAnalyticsEnabled()) return { clientKind: kind, sidSource: 'none' };
+  const family = uaFamily(req.headers.get('user-agent'));
   const ctx: McpAnalyticsContext = {
     clientKind: kind,
+    endpoint,
+    uaFamily: family,
     ...deriveSid(
       { metaSession: peek.metaSession, headerSession: req.headers.get(MCP_SESSION_HEADER) },
       process.env.B581_SID_SALT,
     ),
   };
+  if (family === 'chatgpt') {
+    const uid = deriveUid(
+      { headerSubject: req.headers.get(OPENAI_SUBJECT_HEADER), metaSubject: peek.metaSubject },
+      process.env.B581_UID_KEY,
+    );
+    if (uid) ctx.uid = uid;
+  }
   if (isInternalRequest(req.url)) ctx.internal = true;
-  if (UA_FAMILY_ENABLED) ctx.uaFamily = uaFamily(req.headers.get('user-agent'));
   return ctx;
 }
 
 /** Whether the body has to be read for this request at all (keeps the default path byte-for-byte unchanged). */
 export function needsBodyPeek(): boolean {
-  return !!process.env.B581_SID_SALT || issueSessionIdEnabled() || diagEnabled();
+  return mcpAnalyticsEnabled() || diagEnabled();
 }
 
 export function issueSessionIdEnabled(): boolean {
-  // B581-DIAG (remove the `|| diagEnabled()` before merge): preview deployments issue the id without
-  // needing an env var, so the echo test works on the bare preview. Production needs the explicit flag.
-  return process.env.B581_ISSUE_SESSION_ID === 'true' || diagEnabled();
+  // Issued only under the master analytics flag (the echo is what derives `sid` for Claude chats).
+  return mcpAnalyticsEnabled();
 }
 
 /** Preview deployments only (VERCEL_ENV === 'preview'); production can never log the diagnostic. */

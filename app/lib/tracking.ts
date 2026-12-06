@@ -2,6 +2,7 @@ import Umami from "@umami/node";
 import { after } from "next/server";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { ClientKind } from "./clientKind";
+import { mcpAnalyticsEnabled } from "./analyticsFlag";
 
 const websiteId = process.env.UMAMI_WEBSITE_ID;
 
@@ -24,8 +25,12 @@ export interface McpAnalyticsContext {
   sidSource: SidSource;
   /** True only when the request carried the correct internal-test token. */
   internal?: boolean;
-  /** Allowlisted UA family label (uaFamily.ts) — only set while that code switch is on. */
+  /** Allowlisted UA family label (uaFamily.ts). */
   uaFamily?: string;
+  /** ChatGPT only: 16-hex fixed-key HMAC of openai/subject (sessionAnalytics.deriveUid). Never the raw value. */
+  uid?: string;
+  /** Which MCP endpoint served the call. */
+  endpoint?: "claude" | "openai";
 }
 
 interface PendingEvent {
@@ -51,6 +56,7 @@ export function withClientKind<T>(kind: ClientKind, fn: () => Promise<T>): Promi
 
 /** `&s=<sid>[&i=1]` for the /go/ links handed to the user ('' when there is nothing to add). */
 export function goLinkSessionParams(): string {
+  if (!mcpAnalyticsEnabled()) return "";
   const c = store.getStore()?.ctx;
   if (!c) return "";
   return `${c.sid ? `&s=${c.sid}` : ""}${c.internal ? "&i=1" : ""}`;
@@ -88,12 +94,16 @@ export function __setTrackingTransportForTests(s: Sender | null, k: Keepalive | 
 function contextProps(): Record<string, string> {
   // Outside a request (e.g. build-time / tests) there is no store → "unknown".
   const c = store.getStore()?.ctx;
+  // Flag OFF: exactly the B-573 event — clientKind and nothing else.
+  if (!mcpAnalyticsEnabled()) return { clientKind: c?.clientKind ?? "unknown" };
   return {
     clientKind: c?.clientKind ?? "unknown",
     sid_source: c?.sidSource ?? "none",
     ...(c?.sid ? { sid: c.sid } : {}),
-    ...(c?.internal ? { internal: "true" } : {}),
+    ...(c?.uid ? { uid: c.uid } : {}),
     ...(c?.uaFamily ? { uaFamily: c.uaFamily } : {}),
+    ...(c?.endpoint ? { endpoint: c.endpoint } : {}),
+    ...(c?.internal ? { internal: "true" } : {}),
     // Preview deployments share the production Umami website id; mark their events so analysis can drop them.
     ...(process.env.VERCEL_ENV === "preview" ? { env: "preview" } : {}),
   };
@@ -104,7 +114,8 @@ function deliver(eventName: string, data: Record<string, string | number> | unde
   try {
     const p = sender({ name: eventName, data: { ...data, ...contextProps() } });
     p.catch((err) => console.error("[MCP] Tracking error:", err));
-    keepalive(p);
+    // after() keep-alive only under the flag; OFF = the old fire-and-forget.
+    if (mcpAnalyticsEnabled()) keepalive(p);
   } catch (err) {
     console.error("[MCP] Tracking error:", err);
   }
@@ -128,7 +139,8 @@ export function beginMcpEvent(
   data: Record<string, string | number>
 ): { add(extra: Record<string, string | number>): void } {
   const s = store.getStore();
-  if (!s) {
+  if (!s || !mcpAnalyticsEnabled()) {
+    // No request scope, or flag OFF: send now with the call's own props (the B-573 behaviour).
     deliver(eventName, data);
     return { add() {} };
   }
