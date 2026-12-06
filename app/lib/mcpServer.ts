@@ -512,19 +512,26 @@ interface B529Api {
   shop_states?: B529StateEntry[];
   not_found_shops?: string[];
   pending_shops?: string[];
+  /** Optional (main app, BC live-only): slowest pending shop's typical wait. Absent ⇒ B529_RETRY_SECONDS. */
+  retry_after_seconds?: number;
 }
 interface B529Prep {
   states: B529StateEntry[];
   notFound: string[];
   pending: string[];
+  /** Set only when the API supplied a valid retry_after_seconds; undefined ⇒ legacy text/number. */
+  retrySeconds?: number;
 }
 const B529_RETRY_SECONDS = 25;
 const B529_NOT_FOUND_PREFIX = 'Nicht gefunden bei: ';
 const B529_OOS_HEADER = '**Nicht lieferbar:**';
 const B529_OOS_LABEL = 'nicht lieferbar';
 
-function b529RefreshInstruction(tool: string): string {
-  return `Some shops have not answered yet, so this list is incomplete. You MUST call ${tool} again with the same EAN in about ${B529_RETRY_SECONDS} seconds BEFORE you answer the user, and base your answer on that second result. Do NOT tell the user that the missing shops do not carry this product. Do this refresh only ONCE — if shops are still pending after it, present the best result you have and say that some shops could not be checked right now.`;
+function b529RefreshInstruction(tool: string, prep?: { retrySeconds?: number; pending: string[] }): string {
+  const seconds = prep?.retrySeconds ?? B529_RETRY_SECONDS;
+  // Pending shops are named only when the API gave a per-shop wait (new behaviour); otherwise the text is unchanged.
+  const named = prep?.retrySeconds !== undefined && prep.pending.length > 0 ? ` Still waiting for: ${prep.pending.map(n => displayShopName(n)).join(', ')}.` : '';
+  return `Some shops have not answered yet, so this list is incomplete.${named} You MUST call ${tool} again with the same EAN in about ${seconds} seconds BEFORE you answer the user, and base your answer on that second result. Do NOT tell the user that the missing shops do not carry this product. Do this refresh only ONCE — if shops are still pending after it, present the best result you have and say that some shops could not be checked right now.`;
 }
 
 function b529Prepare(data: B529Api, feedOnly: boolean): B529Prep | null {
@@ -536,7 +543,9 @@ function b529Prepare(data: B529Api, feedOnly: boolean): B529Prep | null {
   const states = feedOnly ? data.shop_states.filter(s => FEED_SHOP_IDS.has(s.shop_id)) : data.shop_states;
   const notFound = (data.not_found_shops ?? []).filter(n => !feedOnly || !isHiddenName(n));
   const pending = (data.pending_shops ?? []).filter(n => !feedOnly || !isHiddenName(n));
-  return { states, notFound, pending };
+  const rs = data.retry_after_seconds;
+  const retrySeconds = typeof rs === 'number' && Number.isFinite(rs) && rs >= 1 && rs <= 60 ? Math.round(rs) : undefined;
+  return { states, notFound, pending, ...(retrySeconds !== undefined ? { retrySeconds } : {}) };
 }
 
 /** Partition into the in-stock rows (from results, as today) and the out-of-stock rows. */
@@ -603,7 +612,7 @@ function b529Structured(prep: B529Prep, results: EanResult[], ean: string, loc: 
     not_found_shops: prep.notFound.map(n => displayShopName(n)),
     pending_shops: prep.pending.map(n => displayShopName(n)),
     ...(prep.pending.length > 0
-      ? { refresh_required: { retry_after_seconds: B529_RETRY_SECONDS, instruction: b529RefreshInstruction(tool) } }
+      ? { refresh_required: { retry_after_seconds: prep.retrySeconds ?? B529_RETRY_SECONDS, instruction: b529RefreshInstruction(tool, prep) } }
       : {}),
   };
 }
@@ -1127,7 +1136,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
       console.info(`[MCP] get_best_price: ean=${ean} country=${country}`);
       try {
         // B-519 part 2: flag OFF ⇒ a single fetch, exactly as before.
-        const gbpFetch = () => apiJson<{ ean?: string; results?: EanResult[]; total?: number; cheapest?: EanResult | null; error?: string; scraping_pending?: boolean; pending_shops?: string[]; shop_states?: B529StateEntry[]; not_found_shops?: string[] }>(`/api/products/${ean}?country=${country}${feedOnlyParam(feedOnly)}&guarantee=1`);
+        const gbpFetch = () => apiJson<{ ean?: string; results?: EanResult[]; total?: number; cheapest?: EanResult | null; error?: string; scraping_pending?: boolean; pending_shops?: string[]; retry_after_seconds?: number; shop_states?: B529StateEntry[]; not_found_shops?: string[] }>(`/api/products/${ean}?country=${country}${feedOnlyParam(feedOnly)}&guarantee=1`);
         const data = await b519FetchWithRefresh({
           tool: "get_best_price", profile: renderProfile, ean,
           fetchOnce: gbpFetch,
@@ -1146,7 +1155,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
         // and the directive must never appear there.
         const b529 = b529Prepare(data, feedOnly);
         const warmingDirective = b529
-          ? (b529.pending.length > 0 ? `\n\n⏳ IMPORTANT — ${b529RefreshInstruction('get_best_price')}` : '')
+          ? (b529.pending.length > 0 ? `\n\n⏳ IMPORTANT — ${b529RefreshInstruction('get_best_price', b529)}` : '')
           : (!feedOnly && data.scraping_pending ? WARMING_REFRESH_DIRECTIVE : '');
 
         if (results.length === 0) {
@@ -1915,7 +1924,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
       console.info(`[MCP] find_alternatives_for_product: ean=${ean} country=${country}`);
       try {
         // B-519 part 2: flag OFF ⇒ a single fetch, exactly as before.
-        const altFetch = () => apiJson<{ ean?: string; results?: EanResult[]; total?: number; cheapest?: EanResult | null; error?: string; shop_states?: B529StateEntry[]; not_found_shops?: string[]; pending_shops?: string[] }>(`/api/products/${ean}?country=${country}${feedOnlyParam(feedOnly)}`);
+        const altFetch = () => apiJson<{ ean?: string; results?: EanResult[]; total?: number; cheapest?: EanResult | null; error?: string; shop_states?: B529StateEntry[]; not_found_shops?: string[]; pending_shops?: string[]; retry_after_seconds?: number }>(`/api/products/${ean}?country=${country}${feedOnlyParam(feedOnly)}`);
         const data = await b519FetchWithRefresh({
           tool: "find_alternatives_for_product", profile: renderProfile, ean,
           fetchOnce: altFetch,
@@ -1929,7 +1938,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
           : (data.results ?? []);
 
         const b529 = b529Prepare(data, feedOnly);
-        const altRefresh = b529 && b529.pending.length > 0 ? `\n\n⏳ IMPORTANT — ${b529RefreshInstruction('find_alternatives_for_product')}` : '';
+        const altRefresh = b529 && b529.pending.length > 0 ? `\n\n⏳ IMPORTANT — ${b529RefreshInstruction('find_alternatives_for_product', b529)}` : '';
 
         if (results.length === 0) {
           return {
