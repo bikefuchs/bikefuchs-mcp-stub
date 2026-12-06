@@ -6,7 +6,7 @@ Base: origin/main 0da406e. All line numbers: app/lib/mcpServer.ts unless stated.
 - api/    raw main-app API payloads captured 2026-12-06 (read-only GET, bikefuchs.com). *_bcpending.json and search_magicmary_SYNTHETIC.json are SYNTHETIC (edited / hand-built).
 - before/ real output of the UNMODIFIED handler for those payloads (render.ts), content + structured.
 - after/  PROPOSED output, produced by text substitution on before/ (not by code). Hand-composed, for A/B only.
-- render.ts  harness (needs node_modules; run: node --import tsx render.ts <api.json> <ean|query> <tool> <claude|openai> <outprefix>).
+- render.ts.txt  harness, stored as .txt so the Next/TS build never compiles it (it imports an absolute path on the author's machine; copy it to a .ts file, fix the import, then run: node --import tsx render.ts <api.json> <ean|query> <tool> <claude|openai> <outprefix>).
 
 ## Findings
 1. Warm directive: for any current API (shop_states present) b529Prepare() is non-null, so line 1137-1139 uses
