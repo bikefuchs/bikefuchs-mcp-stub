@@ -14,8 +14,7 @@ import {
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { trackMcpEvent, beginMcpEvent, flushPendingMcpEvents, joinEans, goLinkSessionParams, withMcpContext } from "./tracking";
-import { peekBody, buildAnalyticsContext, needsBodyPeek, issueSessionIdEnabled, diagEnabled, withIssuedSessionId } from "./sessionAnalytics";
-import { b581DiagRequest, b581DiagIssued } from "./b581Diag"; // B581-DIAG (remove before merge)
+import { peekBody, buildAnalyticsContext, needsBodyPeek, issueSessionIdEnabled, withIssuedSessionId } from "./sessionAnalytics";
 import { mcpAnalyticsEnabled } from "./analyticsFlag";
 import { randomUUID } from "node:crypto";
 import { b573Gate, classifyClientKind } from "./clientKind";
@@ -2621,10 +2620,9 @@ export async function handle(
 ): Promise<Response> {
   const kind = classifyClientKind(req.headers.get('user-agent'));
   // B-581: the body is read (a clone) only when something needs it — salt configured, session-id
-  // analytics flag on, or the preview diagnostic. Otherwise this is exactly the B-573 path.
+  // analytics flag on. Otherwise this is exactly the B-573 path.
   const peek = needsBodyPeek() ? await peekBody(req) : null;
-  if (peek && diagEnabled()) await b581DiagRequest(req, peek); // B581-DIAG (remove before merge)
-  const ctx = buildAnalyticsContext(req, kind, peek ?? { methods: [], isInitialize: false, metaShapes: [] }, opts.feedOnly ? 'openai' : 'claude');
+  const ctx = buildAnalyticsContext(req, kind, peek ?? { methods: [], isInitialize: false }, opts.feedOnly ? 'openai' : 'claude');
   return withMcpContext(ctx, async () => {
     try {
       const res = await handleInner(req, opts);
@@ -2632,7 +2630,6 @@ export async function handle(
       // Stateless: nothing is stored and no later request is validated against it.
       if (peek?.isInitialize && issueSessionIdEnabled()) {
         const issued = randomUUID();
-        if (diagEnabled()) b581DiagIssued(issued); // B581-DIAG (remove before merge)
         return withIssuedSessionId(res, issued);
       }
       return res;

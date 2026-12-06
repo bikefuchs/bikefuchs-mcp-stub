@@ -1,7 +1,7 @@
 /**
  * B-581 — the ONE switch for the MCP analytics properties (sid, uid, uaFamily, endpoint, EAN props,
  * Mcp-Session-Id issuing, after() delivery, /go/ session params). Default OFF, read at call time,
- * exactly "true". Separate from the temporary B581_SHAPE_DIAG diagnosis (removed again in its own commit).
+ * exactly "true".
  * Flag OFF ⇒ every Umami event is `{ ...toolProps, clientKind }` exactly as in B-573, no response
  * header is added, no body is read, no link parameter is appended.
  */

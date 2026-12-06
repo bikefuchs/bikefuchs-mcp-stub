@@ -31,7 +31,6 @@ export function hmacHex(secret: string, value: string, len: number): string {
   return createHmac('sha256', secret).update(value).digest('hex').slice(0, len);
 }
 
-export interface MetaShape { key: string; type: string; len: number }
 export interface BodyPeek {
   methods: string[];
   isInitialize: boolean;
@@ -39,19 +38,9 @@ export interface BodyPeek {
   metaSession?: string;
   /** params._meta["openai/subject"] of the first message that carries one (raw, in memory only; hashed into uid). */
   metaSubject?: string;
-  /** Shape (key/type/length, never values) of every params._meta in the body — used by the preview diagnostic only. */
-  metaShapes: Array<{ method: string; shapes: MetaShape[] }>;
 }
 
-const EMPTY_PEEK: BodyPeek = { methods: [], isInitialize: false, metaShapes: [] };
-
-function shapeOf(v: unknown): { type: string; len: number } {
-  if (typeof v === 'string') return { type: 'string', len: v.length };
-  if (Array.isArray(v)) return { type: 'array', len: v.length };
-  if (v === null) return { type: 'null', len: 0 };
-  if (typeof v === 'object') return { type: 'object', len: Object.keys(v as object).length };
-  return { type: typeof v, len: String(v).length };
-}
+const EMPTY_PEEK: BodyPeek = { methods: [], isInitialize: false };
 
 /** Reads (a clone of) the JSON-RPC body once. Never throws; unparsable → empty peek. */
 export async function peekBody(req: Request): Promise<BodyPeek> {
@@ -65,7 +54,7 @@ export async function peekBody(req: Request): Promise<BodyPeek> {
     return EMPTY_PEEK;
   }
   const items: unknown[] = Array.isArray(body) ? body : [body];
-  const peek: BodyPeek = { methods: [], isInitialize: false, metaShapes: [] };
+  const peek: BodyPeek = { methods: [], isInitialize: false };
   for (const m of items) {
     if (!m || typeof m !== 'object') continue;
     const method = (m as { method?: unknown }).method;
@@ -73,10 +62,6 @@ export async function peekBody(req: Request): Promise<BodyPeek> {
     const params = (m as { params?: unknown }).params;
     const meta = params && typeof params === 'object' ? (params as { _meta?: unknown })._meta : undefined;
     if (meta && typeof meta === 'object') {
-      peek.metaShapes.push({
-        method: typeof method === 'string' ? method : '?',
-        shapes: Object.entries(meta as Record<string, unknown>).map(([key, v]) => ({ key, ...shapeOf(v) })),
-      });
       const s = (meta as Record<string, unknown>)['openai/session'];
       if (peek.metaSession === undefined && typeof s === 'string' && ID_RE.test(s)) peek.metaSession = s;
       const subj = (meta as Record<string, unknown>)['openai/subject'];
@@ -167,17 +152,12 @@ export function buildAnalyticsContext(
 
 /** Whether the body has to be read for this request at all (keeps the default path byte-for-byte unchanged). */
 export function needsBodyPeek(): boolean {
-  return mcpAnalyticsEnabled() || diagEnabled();
+  return mcpAnalyticsEnabled();
 }
 
 export function issueSessionIdEnabled(): boolean {
   // Issued only under the master analytics flag (the echo is what derives `sid` for Claude chats).
   return mcpAnalyticsEnabled();
-}
-
-/** Preview deployments only (VERCEL_ENV === 'preview'); production can never log the diagnostic. */
-export function diagEnabled(): boolean {
-  return process.env.VERCEL_ENV === 'preview' && process.env.B581_SHAPE_DIAG !== 'false';
 }
 
 /**
