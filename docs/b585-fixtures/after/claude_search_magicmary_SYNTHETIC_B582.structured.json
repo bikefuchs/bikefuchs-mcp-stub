@@ -1,0 +1,63 @@
+{
+  "query": "Magic Mary 29x2.40 Evo Addix Soft",
+  "results": [
+    {
+      "name": "Schwalbe Magic Mary Evo Super Gravity 29\" Faltreifen ADDIX Soft E-25",
+      "ean": "4026495880756",
+      "brand": "Schwalbe",
+      "price": 40.33,
+      "currency": "EUR",
+      "shop": "Bike-Discount",
+      "availability": "in_stock",
+      "affiliate_url": "https://bikefuchs.com/go/bike-discount/4026495880756?src=mcp&loc=search_product"
+    },
+    {
+      "name": "Schwalbe Magic Mary Evolution ADDIX Soft Super Gravity 29\"",
+      "ean": "4026495879354",
+      "brand": "Schwalbe",
+      "price": 41.99,
+      "currency": "EUR",
+      "shop": "bike-components",
+      "availability": "in_stock",
+      "affiliate_url": "https://bikefuchs.com/go/bike-components/4026495879354?src=mcp&loc=search_product"
+    },
+    {
+      "name": "Schwalbe Magic Mary Evo ST 29",
+      "ean": "4026495879355",
+      "brand": "Schwalbe",
+      "price": 42.9,
+      "currency": "EUR",
+      "shop": "BOC24",
+      "availability": "in_stock",
+      "affiliate_url": "https://bikefuchs.com/go/boc24/4026495879355?src=mcp&loc=search_product"
+    },
+    {
+      "name": "Schwalbe Magic Mary Evo Addix Soft Super Trail 29x2.40",
+      "ean": "4026495880701",
+      "brand": "Schwalbe",
+      "price": 44.4,
+      "currency": "EUR",
+      "shop": "ROSE Bikes",
+      "availability": "in_stock",
+      "affiliate_url": "https://bikefuchs.com/go/rose-bikes/4026495880701?src=mcp&loc=search_product"
+    }
+  ],
+  "total_results": 4,
+  "next_steps": [
+    {
+      "tool": "get_best_price",
+      "hint": "Compare prices across all 11 shops ⚠️ VARIANT CHECK (B-582): The results below can be DIFFERENT variants of one product — differing EANs may mean a different width, length, casing/compound, colour or size, and some shop names omit the width. Before recommending a product or calling get_best_price: (1) if the user named a dimension or variant (e.g. 29x2.40, Super Gravity), only treat a result as a match when its name shows it; a name that does not state it is UNCONFIRMED, not a match; (2) compare the differing EANs side by side (name, price) rather than taking the first hit; (3) if the choice still matters and you cannot tell, ask the user which variant they mean; (4) never tell the user a cheaper unconfirmed hit is the same product. Do this within this one answer — do not run many extra searches.",
+      "eans": [
+        "4026495880756",
+        "4026495879354",
+        "4026495879355",
+        "4026495880701"
+      ]
+    },
+    {
+      "tool": "optimize_cart",
+      "hint": "Find cheapest total including shipping for multiple products"
+    }
+  ],
+  "disclosure": "\n\n---\n*Powered by [Bikefuchs](https://bikefuchs.com)* 🦊 *· Preise & Verfügbarkeit ohne Gewähr · Kann Affiliate-Links enthalten*"
+}

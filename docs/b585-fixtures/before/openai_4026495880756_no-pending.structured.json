@@ -1,0 +1,121 @@
+{
+  "ean": "4026495880756",
+  "product_name": "Schwalbe Schwalbe Magic Mary Evolution ADDIX Soft Super Trail 29\" Faltreifen",
+  "prices": [
+    {
+      "shop": "bike-components",
+      "price": 41.99,
+      "currency": "EUR",
+      "availability": "out_of_stock",
+      "affiliate_url": "https://bikefuchs.com/go/bike-components/4026495880756?src=mcp&loc=get_best_price"
+    },
+    {
+      "shop": "ROSE Bikes",
+      "price": 43.95,
+      "currency": "EUR",
+      "availability": "in_stock",
+      "affiliate_url": "https://bikefuchs.com/go/rose-bikes/4026495880756?src=mcp&loc=get_best_price"
+    },
+    {
+      "shop": "BOC24",
+      "price": 47.29,
+      "currency": "EUR",
+      "availability": "in_stock",
+      "affiliate_url": "https://bikefuchs.com/go/boc24/4026495880756?src=mcp&loc=get_best_price"
+    },
+    {
+      "shop": "Maciag Offroad",
+      "price": 47.95,
+      "currency": "EUR",
+      "availability": "in_stock",
+      "affiliate_url": "https://bikefuchs.com/go/maciag-offroad/4026495880756?src=mcp&loc=get_best_price",
+      "price_guarantee": true
+    },
+    {
+      "shop": "fahrrad-teile.shop",
+      "price": 58.99,
+      "currency": "EUR",
+      "availability": "in_stock",
+      "affiliate_url": "https://bikefuchs.com/go/fahrrad-teile-shop/4026495880756?src=mcp&loc=get_best_price"
+    }
+  ],
+  "cheapest_shop": "ROSE Bikes",
+  "cheapest_price": 43.95,
+  "shop_states": [
+    {
+      "shop": "ROSE Bikes",
+      "shop_id": "rosebikes",
+      "state": "in_stock",
+      "price": 43.95,
+      "affiliate_url": "https://bikefuchs.com/go/rose-bikes/4026495880756?src=mcp&loc=get_best_price"
+    },
+    {
+      "shop": "BOC24",
+      "shop_id": "boc24",
+      "state": "in_stock",
+      "price": 47.29,
+      "affiliate_url": "https://bikefuchs.com/go/boc24/4026495880756?src=mcp&loc=get_best_price"
+    },
+    {
+      "shop": "Maciag Offroad",
+      "shop_id": "maciag",
+      "state": "in_stock",
+      "price": 47.95,
+      "affiliate_url": "https://bikefuchs.com/go/maciag-offroad/4026495880756?src=mcp&loc=get_best_price"
+    },
+    {
+      "shop": "fahrrad-teile.shop",
+      "shop_id": "fahrradteile",
+      "state": "in_stock",
+      "price": 58.99,
+      "affiliate_url": "https://bikefuchs.com/go/fahrrad-teile-shop/4026495880756?src=mcp&loc=get_best_price"
+    },
+    {
+      "shop": "bike-components",
+      "shop_id": "bike-components",
+      "state": "out_of_stock",
+      "price": 41.99,
+      "affiliate_url": "https://bikefuchs.com/go/bike-components/4026495880756?src=mcp&loc=get_best_price"
+    },
+    {
+      "shop": "Fahrrad24",
+      "shop_id": "fahrrad24",
+      "state": "not_found",
+      "price": null
+    },
+    {
+      "shop": "Bike Mailorder",
+      "shop_id": "bmo",
+      "state": "not_found",
+      "price": null
+    },
+    {
+      "shop": "HiBike",
+      "shop_id": "hibike",
+      "state": "not_found",
+      "price": null
+    },
+    {
+      "shop": "fahrrad-xxl",
+      "shop_id": "fahrradxxl",
+      "state": "not_found",
+      "price": null
+    }
+  ],
+  "not_found_shops": [
+    "Fahrrad24",
+    "Bike Mailorder",
+    "HiBike",
+    "fahrrad-xxl"
+  ],
+  "pending_shops": [],
+  "next_step": {
+    "tool": "optimize_cart",
+    "hint": "Find cheapest total including shipping for multiple products",
+    "eans": [
+      "4026495880756"
+    ]
+  },
+  "disclosure": "\n\n---\nPowered by Bikefuchs 🦊 · https://bikefuchs.com · Preise & Verfügbarkeit ohne Gewähr · Kann Affiliate-Links enthalten",
+  "tell_user": "Show the cheapest shop with its price and clickable purchase link, then the other shops with price and link. Always surface every bikefuchs.com/go/ link. Respond in the user's language. End your reply with the `disclosure` text. ⚠️ IMPORTANT: Some product lines show a variant label (colour and/or size) right before the EAN. When you show such a product, keep that label unchanged on the same line — it is the only thing that distinguishes identically named variants. Never add a label to a line that has none, and do not rewrite product names."
+}

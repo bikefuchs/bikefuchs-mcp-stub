@@ -1,0 +1,50 @@
+{
+  "query": "Magic Mary 29x2.40 Evo Addix Soft",
+  "results": [
+    {
+      "name": "Schwalbe Magic Mary Evo Super Downhill 29\" Faltreifen ADDIX Ultra Soft 62-622 (29x2.40) black (BULK)",
+      "ean": "4026495880909",
+      "brand": "Schwalbe",
+      "price": 39,
+      "currency": "EUR",
+      "shop": "HiBike",
+      "availability": "in_stock",
+      "affiliate_url": "https://bikefuchs.com/go/hibike/4026495880909?src=mcp&loc=search_product"
+    },
+    {
+      "name": "Schwalbe Magic Mary Faltreifen - Evolution | Addix Soft | Super Gravity | TLEasy - ECE-R75 - 29x2.40\" | Bronze Sidewall",
+      "ean": "4026495904230",
+      "price": 41.99,
+      "currency": "EUR",
+      "shop": "BIKE24",
+      "availability": "in_stock",
+      "affiliate_url": "https://bikefuchs.com/go/bike24/4026495904230?src=mcp&loc=search_product"
+    },
+    {
+      "name": "Schwalbe Magic Mary Faltreifen - Evolution | Addix Soft | Super Gravity | TLEasy - ECE-R75 - 29x2.40\" | Black",
+      "ean": "4026495880718",
+      "price": 41.99,
+      "currency": "EUR",
+      "shop": "BIKE24",
+      "availability": "in_stock",
+      "affiliate_url": "https://bikefuchs.com/go/bike24/4026495880718?src=mcp&loc=search_product"
+    }
+  ],
+  "total_results": 3,
+  "next_steps": [
+    {
+      "tool": "get_best_price",
+      "hint": "Compare prices across all 11 shops",
+      "eans": [
+        "4026495880909",
+        "4026495904230",
+        "4026495880718"
+      ]
+    },
+    {
+      "tool": "optimize_cart",
+      "hint": "Find cheapest total including shipping for multiple products"
+    }
+  ],
+  "disclosure": "\n\n---\n*Powered by [Bikefuchs](https://bikefuchs.com)* 🦊 *· Preise & Verfügbarkeit ohne Gewähr · Kann Affiliate-Links enthalten*"
+}

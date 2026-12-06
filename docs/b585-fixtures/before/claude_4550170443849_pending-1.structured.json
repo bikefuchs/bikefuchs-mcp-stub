@@ -1,0 +1,126 @@
+{
+  "ean": "4550170443849",
+  "product_name": "Shimano Shimano XT Kassette CS-M8100-12 12-fach",
+  "prices": [
+    {
+      "shop": "bike-components",
+      "price": 104.99,
+      "currency": "EUR",
+      "availability": "out_of_stock",
+      "affiliate_url": "https://bikefuchs.com/go/bike-components/4550170443849?src=mcp&loc=get_best_price"
+    },
+    {
+      "shop": "BIKE24",
+      "price": 105.99,
+      "currency": "EUR",
+      "availability": "out_of_stock",
+      "affiliate_url": "https://bikefuchs.com/go/bike24/4550170443849?src=mcp&loc=get_best_price",
+      "price_guarantee": true
+    },
+    {
+      "shop": "BOC24",
+      "price": 137.99,
+      "currency": "EUR",
+      "availability": "out_of_stock",
+      "affiliate_url": "https://bikefuchs.com/go/boc24/4550170443849?src=mcp&loc=get_best_price"
+    },
+    {
+      "shop": "fahrrad-teile.shop",
+      "price": 161.99,
+      "currency": "EUR",
+      "availability": "in_stock",
+      "affiliate_url": "https://bikefuchs.com/go/fahrrad-teile-shop/4550170443849?src=mcp&loc=get_best_price"
+    }
+  ],
+  "cheapest_shop": "fahrrad-teile.shop",
+  "cheapest_price": 161.99,
+  "shop_states": [
+    {
+      "shop": "fahrrad-teile.shop",
+      "shop_id": "fahrradteile",
+      "state": "in_stock",
+      "price": 161.99,
+      "affiliate_url": "https://bikefuchs.com/go/fahrrad-teile-shop/4550170443849?src=mcp&loc=get_best_price"
+    },
+    {
+      "shop": "bike-components",
+      "shop_id": "bike-components",
+      "state": "out_of_stock",
+      "price": 104.99,
+      "affiliate_url": "https://bikefuchs.com/go/bike-components/4550170443849?src=mcp&loc=get_best_price"
+    },
+    {
+      "shop": "BIKE24",
+      "shop_id": "bike24",
+      "state": "out_of_stock",
+      "price": 105.99,
+      "affiliate_url": "https://bikefuchs.com/go/bike24/4550170443849?src=mcp&loc=get_best_price"
+    },
+    {
+      "shop": "BOC24",
+      "shop_id": "boc24",
+      "state": "out_of_stock",
+      "price": 137.99,
+      "affiliate_url": "https://bikefuchs.com/go/boc24/4550170443849?src=mcp&loc=get_best_price"
+    },
+    {
+      "shop": "Fahrrad24",
+      "shop_id": "fahrrad24",
+      "state": "not_found",
+      "price": null
+    },
+    {
+      "shop": "ROSE Bikes",
+      "shop_id": "rosebikes",
+      "state": "not_found",
+      "price": null
+    },
+    {
+      "shop": "Bike Mailorder",
+      "shop_id": "bmo",
+      "state": "not_found",
+      "price": null
+    },
+    {
+      "shop": "Maciag Offroad",
+      "shop_id": "maciag",
+      "state": "not_found",
+      "price": null
+    },
+    {
+      "shop": "HiBike",
+      "shop_id": "hibike",
+      "state": "not_found",
+      "price": null
+    },
+    {
+      "shop": "fahrrad-xxl",
+      "shop_id": "fahrradxxl",
+      "state": "not_found",
+      "price": null
+    }
+  ],
+  "not_found_shops": [
+    "Fahrrad24",
+    "ROSE Bikes",
+    "Bike Mailorder",
+    "Maciag Offroad",
+    "HiBike",
+    "fahrrad-xxl"
+  ],
+  "pending_shops": [
+    "Bike-Discount"
+  ],
+  "refresh_required": {
+    "retry_after_seconds": 25,
+    "instruction": "Some shops have not answered yet, so this list is incomplete. You MUST call get_best_price again with the same EAN in about 25 seconds BEFORE you answer the user, and base your answer on that second result. Do NOT tell the user that the missing shops do not carry this product. Do this refresh only ONCE — if shops are still pending after it, present the best result you have and say that some shops could not be checked right now."
+  },
+  "next_step": {
+    "tool": "optimize_cart",
+    "hint": "Find cheapest total including shipping for multiple products",
+    "eans": [
+      "4550170443849"
+    ]
+  },
+  "disclosure": "\n\n---\n*Powered by [Bikefuchs](https://bikefuchs.com)* 🦊 *· Preise & Verfügbarkeit ohne Gewähr · Kann Affiliate-Links enthalten*"
+}
