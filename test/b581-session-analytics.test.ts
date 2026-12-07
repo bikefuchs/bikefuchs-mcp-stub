@@ -382,9 +382,10 @@ test('[o] events carry uaFamily, endpoint, sid and (ChatGPT only) uid; raw subje
   await handle(post('/mcp/openai', toolCall('search_product', { q: 'a2' }, { 'openai/session': 'another-chat-session-id' }), { 'x-openai-subject': RAW_SUBJECT }, CHATGPT_UA), OPENAI);
   // ChatGPT, a different user
   await handle(post('/mcp', toolCall('search_product', { q: 'a3' }, meta(RAW_SUBJECT + '-other')), {}, CHATGPT_UA), CLAUDE);
-  // Claude app sends a subject-like value → no uid; Codex → no uid
+  // Claude app sends a subject-like value → no uid; Codex + subject → uid; Codex without subject → none
   await handle(post('/mcp', toolCall('search_product', { q: 'a4' }, meta(RAW_SUBJECT)), { 'x-openai-subject': RAW_SUBJECT }, 'Claude-User'), CLAUDE);
   await handle(post('/mcp/openai', toolCall('search_product', { q: 'a5' }, meta(RAW_SUBJECT)), { 'x-openai-subject': RAW_SUBJECT }, 'openai-mcp/1.0.0 (Codex)'), OPENAI);
+  await handle(post('/mcp/openai', toolCall('search_product', { q: 'a6' }, { 'openai/session': RAW_SESSION }), {}, 'openai-mcp/1.0.0 (Codex)'), OPENAI);
   const ev = Object.fromEntries((await events()).filter((e) => e.name === 'MCP Search').map((e) => [e.data.query as string, e.data]));
   const uid = sa.deriveUid({ metaSubject: RAW_SUBJECT }, UID_KEY);
   assert.equal(ev.a1.uid, uid);
@@ -392,8 +393,10 @@ test('[o] events carry uaFamily, endpoint, sid and (ChatGPT only) uid; raw subje
   assert.notEqual(ev.a1.sid, ev.a2.sid, 'but a different sid (session)');
   assert.notEqual(ev.a3.uid, uid);
   assert.ok(typeof ev.a3.uid === 'string');
-  assert.ok(!('uid' in ev.a4) && !('uid' in ev.a5));
-  assert.deepEqual([ev.a1.uaFamily, ev.a4.uaFamily, ev.a5.uaFamily], ['chatgpt', 'claude-app', 'codex']);
+  assert.ok(!('uid' in ev.a4), 'Claude never gets a uid');
+  assert.equal(ev.a5.uid, uid, 'Codex + subject → the same uid derivation');
+  assert.ok(!('uid' in ev.a6), 'Codex without a subject → no uid');
+  assert.deepEqual([ev.a1.uaFamily, ev.a4.uaFamily, ev.a5.uaFamily, ev.a6.uaFamily], ['chatgpt', 'claude-app', 'codex', 'codex']);
   assert.deepEqual([ev.a1.endpoint, ev.a3.endpoint, ev.a4.endpoint], ['openai', 'claude', 'claude']);
   assert.equal(ev.a1.clientKind, 'chatgpt');
   const all = umamiBodies.join('\n');

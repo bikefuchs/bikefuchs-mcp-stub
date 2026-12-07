@@ -27,7 +27,7 @@ export interface McpAnalyticsContext {
   internal?: boolean;
   /** Allowlisted UA family label (uaFamily.ts). */
   uaFamily?: string;
-  /** ChatGPT only: 16-hex fixed-key HMAC of openai/subject (sessionAnalytics.deriveUid). Never the raw value. */
+  /** ChatGPT and Codex only: 16-hex fixed-key HMAC of openai/subject (sessionAnalytics.deriveUid). Never the raw value. */
   uid?: string;
   /** Which MCP endpoint served the call. */
   endpoint?: "claude" | "openai";

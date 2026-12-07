@@ -87,7 +87,7 @@ export function deriveSid(
 }
 
 /**
- * uid (ChatGPT only — the caller passes the subject only for that family): fixed-key HMAC of the
+ * uid (ChatGPT and Codex — the caller passes the subject only for those families): fixed-key HMAC of the
  * openai/subject (header x-openai-subject first, else _meta). No key → no uid. The raw subject is
  * hashed here and dropped.
  */
@@ -139,7 +139,9 @@ export function buildAnalyticsContext(
       process.env.B581_SID_SALT,
     ),
   };
-  if (family === 'chatgpt') {
+  // uid: OpenAI-hosted clients only (ChatGPT and Codex both send openai/subject). uaFamily stays
+  // unchanged so charts can still split chat vs. Codex; Claude families never get a uid.
+  if (family === 'chatgpt' || family === 'codex') {
     const uid = deriveUid(
       { headerSubject: req.headers.get(OPENAI_SUBJECT_HEADER), metaSubject: peek.metaSubject },
       process.env.B581_UID_KEY,

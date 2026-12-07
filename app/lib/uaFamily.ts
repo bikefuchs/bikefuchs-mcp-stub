@@ -6,8 +6,9 @@
  * stored, not sent). Anything that does not match a rule is "other". Only called while the
  * B581_MCP_ANALYTICS_ENABLED flag is on (see sessionAnalytics.buildAnalyticsContext).
  *
- * uid is only ever derived for family "chatgpt" — Codex (UA "openai-mcp/… (Codex)") is a different
- * client and must not be counted as a ChatGPT user.
+ * uid is derived for families "chatgpt" and "codex" (both send openai/subject; Codex = UA
+ * "openai-mcp/… (Codex)", e.g. the hourly price watcher). The family label stays separate so charts
+ * can split chat from Codex; Claude families never get a uid.
  */
 import { classifyClientKind } from './clientKind';
 
