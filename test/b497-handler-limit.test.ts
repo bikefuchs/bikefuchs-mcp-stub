@@ -262,46 +262,6 @@ test('[b] skip-ai: an Anthropic-egress IP skips both limits — no key, no recor
   );
 });
 
-test('[b] probe-skip: a known probe IP with B-366 flag on is skipped — no key, no recording', async () => {
-  const { value, lines } = await captureInfo(() =>
-    withEnv({ B366_PROBE_ALLOWLIST_ENABLED: 'true' }, () =>
-      handlerLimitGate(
-        makeRequest('https://mcp.bikefuchs.com/mcp', PING, { 'x-vercel-forwarded-for': '15.204.10.2' }) as unknown as NextRequest,
-      ),
-    ),
-  );
-  assert.equal(value.response, null);
-  assert.equal(value.source, null);
-  assert.deepEqual(
-    lines.filter((l) => l.startsWith('[B497]')),
-    ['[B497] hl result=probe-skip method=POST'],
-  );
-  const mwLines = lines.filter((l) => l.startsWith('[MW]'));
-  assert.equal(mwLines.length, 1, JSON.stringify(lines));
-  assert.ok(mwLines[0].includes('flag=on applied=skipped') && mwLines[0].includes('B366_SKIP_APPLIED'), mwLines[0]);
-});
-
-test('[b] probe-shadow: a known probe IP with B-366 flag off/unset still reaches checkLimits (shadow-logged)', async () => {
-  const { value, lines } = await captureInfo(() =>
-    withEnv({ B366_PROBE_ALLOWLIST_ENABLED: undefined }, () =>
-      handlerLimitGate(
-        makeRequest('https://mcp.bikefuchs.com/mcp', PING, { 'x-vercel-forwarded-for': '15.204.10.2' }) as unknown as NextRequest,
-      ),
-    ),
-  );
-  // KV_* is unset in this process → checkLimits fails open → allowed. The point of this
-  // test is the SHADOW log line + that the source survives, not the fail-open per se.
-  assert.equal(value.response, null);
-  assert.equal(value.source, '15.204.10.2');
-  assert.deepEqual(
-    lines.filter((l) => l.startsWith('[B497]')),
-    ['[B497] hl result=allowed method=POST'],
-  );
-  const mwLines = lines.filter((l) => l.startsWith('[MW]'));
-  assert.equal(mwLines.length, 1, JSON.stringify(lines));
-  assert.ok(mwLines[0].includes('flag=off applied=limited') && mwLines[0].includes('B366_SKIP_SHADOW'), mwLines[0]);
-});
-
 // ── [c] a forged RL_SOURCE_HEADER never overrides clientIp() ───────────────────────
 test('[c] a forged x-bf-rl-source header is ignored; source is always clientIp(req.headers)', async () => {
   const { value } = await captureInfo(() =>

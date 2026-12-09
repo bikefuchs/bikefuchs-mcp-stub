@@ -16,7 +16,6 @@
 import type { NextRequest } from 'next/server';
 import { checkLimits, clientIp } from './rateLimit';
 import { isAiEgress } from './aiEgressCidrs';
-import { isProbeEgress } from './probeCidrs';
 
 const THROTTLE_TEXT =
   'Zu viele Anfragen — bitte einen Moment warten und erneut versuchen.';
@@ -42,22 +41,6 @@ export async function handlerLimitGate(
   if (isAiEgress(source)) {
     console.info(`[B497] hl result=skip-ai method=${req.method}`);
     return { response: null, source: null };
-  }
-
-  // B-366: known MCP health probes (handshake-only, never harvest an EAN) — mirrors
-  // middleware.ts:57-74 exactly, incl. the shadow log line. The match is computed
-  // unconditionally in both flag states so the shadow count stays complete; the flag
-  // controls ONLY whether the early return is taken. Read inside the function body.
-  const isProbe = isProbeEgress(source);
-  if (isProbe) {
-    const probeFlagOn = process.env.B366_PROBE_ALLOWLIST_ENABLED === 'true';
-    console.info(
-      `[MW] B366 probe: ip=${source} match=true flag=${probeFlagOn ? 'on' : 'off'} applied=${probeFlagOn ? 'skipped' : 'limited'} ${probeFlagOn ? 'B366_SKIP_APPLIED' : 'B366_SKIP_SHADOW'}`,
-    );
-    if (probeFlagOn) {
-      console.info(`[B497] hl result=probe-skip method=${req.method}`);
-      return { response: null, source: null };
-    }
   }
 
   const decision = await checkLimits(source);
