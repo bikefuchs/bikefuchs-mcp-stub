@@ -35,7 +35,7 @@ const TOKEN = 'b581-internal-token-0123456789';
 const RAW_SESSION = 'chatgpt-conv-5f0c1a9e-aaaa-bbbb';
 const RAW_HEADER_SESSION = '7b2d5c1e-0a3f-4d68-9f4e-1c2d3e4f5a6b';
 
-const ENV_KEYS = ['B581_MCP_ANALYTICS_ENABLED', 'B581_SID_SALT', 'B581_UID_KEY', 'B581_INTERNAL_TOKEN', 'B581_ISSUE_SESSION_ID', 'B477_EARLY_EXIT_ENABLED', 'VERCEL_ENV'];
+const ENV_KEYS = ['B581_MCP_ANALYTICS_ENABLED', 'B581_SID_SALT', 'B581_UID_KEY', 'B581_INTERNAL_TOKEN', 'B581_ISSUE_SESSION_ID', 'VERCEL_ENV'];
 const ON = { B581_MCP_ANALYTICS_ENABLED: 'true' } as const;
 const UID_KEY = 'b581-fixed-uid-key-not-rotating';
 const RAW_SUBJECT = 'v1/SUBJECT-RAW-VALUE-aaaa1111';
@@ -203,14 +203,14 @@ test('[f] internal=true only with the correct token (query), token never in any 
 });
 
 // ── Mcp-Session-Id issuing + byte-identical outputs ───────────────────────────
-for (const early of ['true', undefined]) {
-  test(`[g] initialize: header issued only with B581_MCP_ANALYTICS_ENABLED; body identical (B-477 early exit=${early ?? 'off'})`, async () => {
+{
+  test(`[g] initialize: header issued only with B581_MCP_ANALYTICS_ENABLED; body identical`, async () => {
     for (const ch of [{ path: '/mcp', o: CLAUDE }, { path: '/mcp/openai', o: OPENAI }]) {
-      setEnv({ B477_EARLY_EXIT_ENABLED: early }); // flag OFF
+      setEnv({}); // analytics flag OFF
       const off = await handle(post(ch.path, INITIALIZE), ch.o);
       const offBody = await off.text();
       assert.equal(off.headers.get('mcp-session-id'), null);
-      setEnv({ ...ON, B477_EARLY_EXIT_ENABLED: early });
+      setEnv({ ...ON });
       const on = await handle(post(ch.path, INITIALIZE), ch.o);
       const onBody = await on.text();
       assert.match(on.headers.get('mcp-session-id') ?? '', /^[0-9a-f-]{36}$/);

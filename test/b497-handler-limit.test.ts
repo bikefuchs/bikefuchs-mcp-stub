@@ -58,7 +58,6 @@ test('[e] middleware.ts does not exist at the repo root', () => {
 });
 
 const FLAG = 'B497_LIMIT_IN_HANDLER';
-const B477_FLAG = 'B477_EARLY_EXIT_ENABLED';
 const FIXTURES = join(__dirname, 'fixtures', 'b477');
 
 type Opts = { feedOnly: boolean; renderProfile?: 'claude' | 'openai' };
@@ -169,19 +168,19 @@ const TOOLS_LIST_ID1 = { jsonrpc: '2.0', id: 1, method: 'tools/list' };
 // deliberately left unchanged — see the matching comment in b477-parity.test.ts.
 // B-522 follow-up 2026-10-23: q description no longer claims description/spec search
 const TOOLS_LIST_FINGERPRINTS: Record<string, { bytes: number; sha256: string }> = {
-  '/mcp': { bytes: 16171, sha256: '52e86e1f17738410645c2a997df3649d4f5d2dc4a83e2fb5d48668d40d8a4171' },
-  '/mcp/openai': { bytes: 17963, sha256: 'e0e129fc33f37f2cb7128f6f4b81fe85710ee5bc72a52fd0c8d79e2254305c76' },
+  '/mcp': { bytes: 16731, sha256: 'cb24e831841441dcec3ce96a106d0da76e9b3e26e79288d92029b083200232b1' },
+  '/mcp/openai': { bytes: 18523, sha256: '805ce4838a921f5ecb792e2cb8c3f7c1a1e15114b490af2764260d0bcfb95e68' },
 };
 
 // ── [a] byte parity either way, AND the gate runs/doesn't run as expected ─────────
-// B477_EARLY_EXIT_ENABLED is left unset throughout this section, so b477EarlyExit
-// never answers here — every GOLDEN_CASES / tools/list request in this loop falls
-// through to (and, when the gate is on, reaches) handlerLimitGate.
+// b477EarlyExit (unconditional since B-593) answers every GOLDEN_CASES request before the
+// gate, so the gate never runs for them whatever B497_LIMIT_IN_HANDLER says; tools/list
+// is not answered by the early exit and reaches handlerLimitGate when the gate is on.
 for (const ch of CHANNELS) {
   for (const flag of [undefined, 'false']) {
     const gateShouldRun = flag !== 'false';
 
-    test(`[a] ${ch.name}: B497_LIMIT_IN_HANDLER=${JSON.stringify(flag)} → initialize/ping/initialized unchanged, gate ${gateShouldRun ? 'runs' : "doesn't run"}`, async () => {
+    test(`[a] ${ch.name}: B497_LIMIT_IN_HANDLER=${JSON.stringify(flag)} → initialize/ping/initialized unchanged, answered by the early exit (gate never runs)`, async () => {
       await withEnv({ [FLAG]: flag }, async () => {
         const { lines } = await captureInfo(async () => {
           for (const [name, body] of Object.entries(GOLDEN_CASES)) {
@@ -192,8 +191,8 @@ for (const ch of CHANNELS) {
         const hlLines = lines.filter((l) => l.startsWith('[B497] hl'));
         assert.equal(
           hlLines.length,
-          gateShouldRun ? Object.keys(GOLDEN_CASES).length : 0,
-          `${ch.name} B497=${flag}: expected ${gateShouldRun ? 'one hl line per request' : 'no hl lines'}, got ${JSON.stringify(hlLines)}`,
+          0,
+          `${ch.name} B497=${flag}: the early exit answers before the gate, got ${JSON.stringify(hlLines)}`,
         );
       });
     });
@@ -328,7 +327,7 @@ test('[c] a forged x-bf-rl-source header is ignored; source is always clientIp(r
 
 // ── [d] the gate never runs once b477EarlyExit already answered ────────────────────
 test('[d] flag unset (default ON) + initialize is answered by b477EarlyExit; handlerLimitGate never runs', async () => {
-  await withEnv({ [FLAG]: undefined, [B477_FLAG]: 'true' }, async () => {
+  await withEnv({ [FLAG]: undefined }, async () => {
     const { value, lines } = await captureInfo(() =>
       handle(makeRequest('https://mcp.bikefuchs.com/mcp', initialize('2025-06-18')) as unknown as NextRequest, {
         feedOnly: false,
@@ -345,7 +344,7 @@ test('[d] flag unset (default ON) + initialize is answered by b477EarlyExit; han
 });
 
 test('[d] flag unset (default ON) + tools/list (not answered by b477EarlyExit) does reach handlerLimitGate', async () => {
-  await withEnv({ [FLAG]: undefined, [B477_FLAG]: 'true' }, async () => {
+  await withEnv({ [FLAG]: undefined }, async () => {
     const { lines } = await captureInfo(() =>
       handle(makeRequest('https://mcp.bikefuchs.com/mcp', TOOLS_LIST_ID1) as unknown as NextRequest, { feedOnly: false }),
     );

@@ -627,30 +627,22 @@ function isPriceStale(priceAsOf?: string | null): boolean {
   return Date.now() - asOf.getTime() > 24 * 60 * 60 * 1000;
 }
 
-// B-519: feature flag, default OFF. Enabled only when the value is exactly "true". Read at
-// CALL TIME (same convention as B-309 / B-514). Flag OFF ⇒ every B-519 branch collapses to
-// today's code, so responses and tools/list are byte-identical.
-function b519Enabled(): boolean {
-  return process.env.B519_STALE_PRICE_ENABLED === 'true';
-}
+// B-519 (unconditional since B-593; the B519_STALE_PRICE_ENABLED env var is retired).
 
 // B-519: winner selection as a pure helper (tests drive the SAME code the tools run).
-// Flag OFF ⇒ exactly `results.find(b309WinnerEligible) ?? null`. Flag ON ⇒ among the
-// B-309-eligible rows a non-stale row beats a stale one; if every eligible row is stale the
+// Among the B-309-eligible rows a non-stale row beats a stale one; if every eligible row is stale the
 // cheapest stale row still wins (today's behaviour) and `allStale` is true.
 export function b519SelectWinner<T extends { in_stock: boolean; variantUncertain?: boolean; price_as_of?: string | null }>(
   results: T[],
 ): { winner: T | null; allStale: boolean } {
-  if (!b519Enabled()) return { winner: results.find(b309WinnerEligible) ?? null, allStale: false };
   const eligible = results.filter(b309WinnerEligible);
   const fresh = eligible.find(r => !isPriceStale(r.price_as_of));
   if (fresh) return { winner: fresh, allStale: false };
   return { winner: eligible[0] ?? null, allStale: eligible.length > 0 };
 }
 
-// B-519: per-entry structured age fields. Empty object when the flag is OFF.
+// B-519: per-entry structured age fields.
 export function b519AgeFields(r: { price_as_of?: string | null }): { price_as_of?: string; price_stale?: true } {
-  if (!b519Enabled()) return {};
   return {
     ...(r.price_as_of ? { price_as_of: r.price_as_of } : {}),
     ...(isPriceStale(r.price_as_of) ? { price_stale: true as const } : {}),
@@ -664,13 +656,13 @@ export function b519ExcludedLine(shops: string[]): string {
 
 // ── B-519 part 2: wait-and-refetch for a stale bike-components price ─────────────────────
 // The main app refreshes a stale row in the background on ANY lookup; the fresh price is in
-// the database ~1–2 s later. With the flag ON the stub waits 3 s and asks again (at most 2 extra
+// the database ~1–2 s later. The stub waits 3 s and asks again (at most 2 extra
 // fetches ⇒ at most 6 s of added waiting) and builds the answer from the LAST acceptable fetch.
 //   - get_best_price / find_alternatives: refresh while any entry is stale.
 //   - optimize_cart: refresh ONLY when the call succeeded but excluded stale offers. The
 //     'stale_prices' recovery case (scraping-shop gate, ~20 s) is NOT retried — single call, as before.
 // Re-fetches use the normal apiJson timeout (FETCH_TIMEOUT_MS). A failed or unacceptable re-fetch
-// keeps the previous result. Flag OFF ⇒ exactly one fetch, as before, and no log line.
+// keeps the previous result.
 const B519_REFETCH_MAX_EXTRA = 2;
 let b519RefetchWaitMs = 3000;
 /** Test hook only: shortens the 3 s wait so unit tests do not sleep. */
@@ -687,7 +679,7 @@ async function b519FetchWithRefresh<T>(o: {
 }): Promise<T> {
   const t0 = Date.now();
   let last: T = (await o.fetchOnce()) as T;
-  if (!b519Enabled() || !o.needsRefresh(last)) return last;
+  if (!o.needsRefresh(last)) return last;
   const fetchMs = [Date.now() - t0];
   const waits: number[] = [];
   const staleAfter = [true];
@@ -723,7 +715,6 @@ export function b519RefreshPending(
   rows: Array<{ shop: string; shop_id?: string; price_as_of?: string | null }>,
   toolName: string,
 ): { fields: { refresh_pending?: true; retry_after_seconds?: number }; hint: string } {
-  if (!b519Enabled()) return { fields: {}, hint: "" };
   const stale = rows.filter(r => isPriceStale(r.price_as_of));
   if (stale.length === 0) return { fields: {}, hint: "" };
   const lines = stale.map(r => {
@@ -784,21 +775,17 @@ function mcpError(text: string) {
   return { content: [{ type: "text" as const, text }], isError: true as const };
 }
 
-// ── B-404: resolve_product failure reasons (switch B404_STUB_REASONS_ENABLED) ─────────────────
+// ── B-404: resolve_product failure reasons (unconditional since B-593; B404_STUB_REASONS_ENABLED is retired) ──
 // The main app's POST /api/products/resolve adds `reason` to every failure body (status codes
-// unchanged). With the switch ON the handler turns it into the right answer for the user:
+// unchanged). The handler turns it into the right answer for the user:
 // a NORMAL not_resolved result where nothing is broken, an honest error only for real read
-// failures. Switch OFF (anything but the exact string "true") = today's code paths, untouched.
+// failures.
 // CEO decisions 05.10. (binding): never say a shop is "not supported"; the German texts are verbatim.
 const B404_T1 = "Diese URL konnte ich nicht auslesen. Nenn mir den genauen Produktnamen oder die EAN-Nummer.";
 const B404_T2 = "Diese URL konnte ich gerade nicht auslesen. Nenn mir den genauen Produktnamen oder die EAN-Nummer.";
 const B404_T3 = "Dieses Produkt bietet der Shop nicht mehr an. Nenn mir den genauen Produktnamen oder die EAN-Nummer, dann suche ich es in anderen Shops.";
 const B404_DIRECTIVE =
   "Tell the user the following sentence (translate only if the user writes in another language). Then, when the user gives a product name, call search_product; when they give an EAN, call get_best_price. Do not search the web for prices.";
-
-function b404StubReasonsEnabled(): boolean {
-  return process.env.B404_STUB_REASONS_ENABLED === 'true';
-}
 
 /**
  * Same as apiJson, but also reports res.ok (apiJson drops it). Identical fetch + non-JSON
@@ -1102,14 +1089,14 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
           currency: z.string(),
           availability: z.string().optional(),
           affiliate_url: z.string().describe("Direct link to buy at this shop. Always show this URL to the user."),
-          ...(b519Enabled() ? { price_as_of: z.string().optional(), price_stale: z.boolean().optional() } : {}),
+          price_as_of: z.string().optional(), price_stale: z.boolean().optional(),
           // B-538: present (true) only on a price-guarantee row
           price_guarantee: z.boolean().optional(),
         })),
         cheapest_shop: z.string(),
         cheapest_price: z.number(),
         ...b529OutputSchema(),
-        ...(b519Enabled() ? { cheapest_price_stale: z.boolean().optional(), refresh_pending: z.boolean().optional(), retry_after_seconds: z.number().optional() } : {}),
+        cheapest_price_stale: z.boolean().optional(), refresh_pending: z.boolean().optional(), retry_after_seconds: z.number().optional(),
         next_step: z.object({
           tool: z.string(),
           hint: z.string(),
@@ -1326,7 +1313,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
           eans_to_refresh: z.array(z.string()),
           suggestion: z.string(),
         }).optional(),
-        ...(b519Enabled() ? { excluded_stale_offers: z.object({ count: z.number(), shops: z.array(z.string()) }).optional() } : {}),
+        excluded_stale_offers: z.object({ count: z.number(), shops: z.array(z.string()) }).optional(),
         // B-538: price-guarantee result (both profiles, optional — absent unless the main app evaluated the guarantee).
         guarantee: z.object({
           shop: z.string(),
@@ -1496,9 +1483,8 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
         }
 
         // B-519: offers the main app left out of the cart for age (>24 h). Shape is exactly
-        // {count, shops[]} (main app optimize-from-eans/route.ts:342-343). Flag OFF ⇒ null ⇒ no line.
-        const excludedStale = b519Enabled()
-          && data.excluded_stale_offers
+        // {count, shops[]} (main app optimize-from-eans/route.ts:342-343).
+        const excludedStale = data.excluded_stale_offers
           && data.excluded_stale_offers.count > 0
           && Array.isArray(data.excluded_stale_offers.shops)
           && data.excluded_stale_offers.shops.length > 0
@@ -1904,10 +1890,10 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
           currency: z.string(),
           availability: z.string().optional(),
           affiliate_url: z.string().describe("Direct link to buy at this shop."),
-          ...(b519Enabled() ? { price_as_of: z.string().optional(), price_stale: z.boolean().optional() } : {}),
+          price_as_of: z.string().optional(), price_stale: z.boolean().optional(),
         })),
         ...b529OutputSchema(),
-        ...(b519Enabled() ? { cheapest_price_stale: z.boolean().optional(), refresh_pending: z.boolean().optional(), retry_after_seconds: z.number().optional() } : {}),
+        cheapest_price_stale: z.boolean().optional(), refresh_pending: z.boolean().optional(), retry_after_seconds: z.number().optional(),
         // B-162 rollout: openai profile only. Empty spread on claude → identical.
         ...(renderProfile === 'openai'
           ? {
@@ -2121,8 +2107,6 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
     async ({ url, country }) => {
       const resolveEvent = beginMcpEvent("MCP Resolve", { url });
       console.info(`[MCP] resolve_product: url=${url} country=${country}`);
-      // B-404: read per call (exact "true" only).
-      const b404 = b404StubReasonsEnabled();
       try {
         const { ok: apiOk, data } = await apiJsonWithOk<ResolveResult>("/api/products/resolve", {
           method: "POST",
@@ -2132,10 +2116,8 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
           body: JSON.stringify(feedOnly ? { url, country, feedOnly: true } : { url, country }),
         }, 25000);
 
-        if (b404) {
-          const mapped = b404ResolveFailureResult(renderProfile, apiOk, data);
-          if (mapped) return mapped;
-        }
+        const mapped = b404ResolveFailureResult(renderProfile, apiOk, data);
+        if (mapped) return mapped;
 
         if (data.error) {
           return mcpError(`Could not resolve product: ${data.error}${footer(renderProfile)}`);
@@ -2299,9 +2281,8 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
           },
         };
       } catch (err) {
-        // B-404 (switch ON): abort / network / non-JSON is a real read failure → directive + T2.
-        if (b404) return b404ReadFailedResult(renderProfile);
-        return mcpError(`Request failed: ${err instanceof Error ? err.message : String(err)}`);
+        // B-404: abort / network / non-JSON is a real read failure → directive + T2.
+        return b404ReadFailedResult(renderProfile);
       }
     }
   );
@@ -2458,8 +2439,8 @@ async function logB365PostDiag(req: Request): Promise<void> {
 // B-477: early exit for the MCP routine messages. About half of all POSTs are a
 // single initialize, ping or notifications/initialized; each one used to build the
 // full server (7 tools) just to answer a constant. This answers them before that,
-// byte-identical to the full path (test/b477-parity.test.ts). Flag-gated: OFF unless
-// B477_EARLY_EXIT_ENABLED is exactly "true", read per request, never at module scope.
+// byte-identical to the full path (test/b477-parity.test.ts). Unconditional since B-593
+// (the B477_EARLY_EXIT_ENABLED env var is retired).
 //
 // Single source — nothing below is a copied string:
 // - serverInfo / instructions: SERVER_INFO + buildServerInstructions(), which
@@ -2523,7 +2504,6 @@ export async function b477EarlyExit(
   req: Request,
   { feedOnly, renderProfile = 'claude' }: { feedOnly: boolean; renderProfile?: RenderProfile },
 ): Promise<Response | null> {
-  if (process.env.B477_EARLY_EXIT_ENABLED !== 'true') return null;
   if (req.method !== 'POST') return null;
 
   // Same header gates as the transport (406 / 415 there) — mismatches go the full path.
@@ -2604,14 +2584,12 @@ function logB365GetDiag(req: NextRequest): void {
 // stream has no function here, yet one client reopens it every ~16 s (the B-365
 // 15 s close, then an immediate reconnect) and keeps the function running around
 // the clock. The MCP spec (Streamable HTTP, GET) allows answering 405 instead:
-// "the server does not offer an SSE stream at this endpoint". Flag-gated: OFF
-// unless B514_GET_405_ENABLED is exactly "true", read per request, never at
-// module scope. Only GETs that ask for text/event-stream are answered; a GET
+// "the server does not offer an SSE stream at this endpoint". Unconditional
+// since B-593 (the B514_GET_405_ENABLED env var is retired). Only GETs that ask for text/event-stream are answered; a GET
 // without it still takes the unchanged path (the transport's 406). No CORS
 // headers: the GET response never carried any. Runs before the rate-limit gate,
 // the transport and the server build, so it makes no Upstash call.
 function b514GetEarly405(req: NextRequest): Response | null {
-  if (process.env.B514_GET_405_ENABLED !== 'true') return null;
   if (req.method !== 'GET') return null;
   if (!req.headers.get('accept')?.includes('text/event-stream')) return null;
 
@@ -2655,7 +2633,7 @@ async function handleInner(
   // B-497 Step 2: middleware.ts is gone, so a missing/unset env var must never mean
   // "no rate limit" — the gate now runs UNLESS explicitly disabled. Read per
   // request, never at module scope (same discipline as the other flags in this
-  // file, e.g. B477_EARLY_EXIT_ENABLED above). 'false' is kept only as an
+  // file). 'false' is kept only as an
   // emergency off switch.
   const limitInHandler = process.env.B497_LIMIT_IN_HANDLER !== 'false';
 
@@ -2949,7 +2927,7 @@ interface ResolveResult {
   price_as_of?: string | null;
   error?: string;
   // B-404: why the main app could not resolve (bad_request | unsupported_url | not_in_catalog |
-  // no_identifier | delisted | not_found | read_failed). Only read when B404_STUB_REASONS_ENABLED.
+  // no_identifier | delisted | not_found | read_failed).
   reason?: string;
   // B-044: present when the family was found but the exact variant is undeterminable.
   // B-259: 'pick_variant' when the API relays labeled sibling options (see `options`).

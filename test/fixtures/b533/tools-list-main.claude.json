@@ -223,6 +223,12 @@
          "type": "string",
          "description": "Direct link to buy at this shop. Always show this URL to the user."
         },
+        "price_as_of": {
+         "type": "string"
+        },
+        "price_stale": {
+         "type": "boolean"
+        },
         "price_guarantee": {
          "type": "boolean"
         }
@@ -306,6 +312,15 @@
        "instruction"
       ],
       "additionalProperties": false
+     },
+     "cheapest_price_stale": {
+      "type": "boolean"
+     },
+     "refresh_pending": {
+      "type": "boolean"
+     },
+     "retry_after_seconds": {
+      "type": "number"
      },
      "next_step": {
       "type": "object",
@@ -507,6 +522,25 @@
       "required": [
        "eans_to_refresh",
        "suggestion"
+      ],
+      "additionalProperties": false
+     },
+     "excluded_stale_offers": {
+      "type": "object",
+      "properties": {
+       "count": {
+        "type": "number"
+       },
+       "shops": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       }
+      },
+      "required": [
+       "count",
+       "shops"
       ],
       "additionalProperties": false
      },
@@ -818,6 +852,12 @@
         "affiliate_url": {
          "type": "string",
          "description": "Direct link to buy at this shop."
+        },
+        "price_as_of": {
+         "type": "string"
+        },
+        "price_stale": {
+         "type": "boolean"
         }
        },
        "required": [
@@ -893,6 +933,15 @@
        "instruction"
       ],
       "additionalProperties": false
+     },
+     "cheapest_price_stale": {
+      "type": "boolean"
+     },
+     "refresh_pending": {
+      "type": "boolean"
+     },
+     "retry_after_seconds": {
+      "type": "number"
      },
      "disclosure": {
       "type": "string"

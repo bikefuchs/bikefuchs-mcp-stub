@@ -1,17 +1,12 @@
 /**
  * B-514 — GET /mcp and /mcp/openai answered with 405 instead of a bounded SSE stream.
  *
- * Covers:
- *   [a] flag unset / 'false' / 'TRUE' / '1' (anything but exactly 'true'): a GET asking
- *       for text/event-stream behaves as before — 200 text/event-stream, and the
- *       B-365 [B365-DIAG] line, no [B514] line.
- *   [b] flag 'true': the same GET → 405, `Allow: POST, OPTIONS`, empty body, no
- *       content-type, well under 1 s; the [B365-DIAG] line is byte-identical to the
- *       flag-OFF one; exactly one `[B514] get405 path=<path>` line.
- *   [c] flag 'true': a GET WITHOUT text/event-stream is untouched (the transport's 406).
- *   [d] flag 'true': POST initialize and tools/list answer byte-for-byte what they
- *       answer with the flag off (status, content-type, body bytes), on both channels,
- *       and print no [B514] line.
+ * Unconditional since B-593 (the B514_GET_405_ENABLED env var is retired). Covers:
+ *   [b] a GET asking for text/event-stream → 405, `Allow: POST, OPTIONS`, empty body, no
+ *       content-type, well under 1 s; exactly one [B365-DIAG] GET line and exactly one
+ *       `[B514] get405 path=<path>` line.
+ *   [c] a GET WITHOUT text/event-stream is untouched (the transport's 406).
+ *   [d] POST initialize and tools/list are still answered (200) and print no [B514] line.
  *
  * Run: npm run test:b514
  */
@@ -19,8 +14,6 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import type { NextRequest } from 'next/server';
 import { handle } from '../app/lib/mcpServer';
-
-const FLAG = 'B514_GET_405_ENABLED';
 
 type Opts = { feedOnly: boolean; renderProfile?: 'claude' | 'openai' };
 const CHANNELS: { name: string; path: string; opts: Opts }[] = [
@@ -49,29 +42,6 @@ const postReq = (path: string, body: unknown) =>
     }),
   );
 
-async function withFlag<T>(value: string | undefined, fn: () => Promise<T>): Promise<T> {
-  const saved = process.env[FLAG];
-  if (value === undefined) delete process.env[FLAG];
-  else process.env[FLAG] = value;
-  try {
-    return await fn();
-  } finally {
-    if (saved === undefined) delete process.env[FLAG];
-    else process.env[FLAG] = saved;
-  }
-}
-
-async function withEnv<T>(key: string, value: string, fn: () => Promise<T>): Promise<T> {
-  const saved = process.env[key];
-  process.env[key] = value;
-  try {
-    return await fn();
-  } finally {
-    if (saved === undefined) delete process.env[key];
-    else process.env[key] = saved;
-  }
-}
-
 async function captureInfo<T>(fn: () => Promise<T>): Promise<{ value: T; lines: string[] }> {
   const original = console.info;
   const lines: string[] = [];
@@ -83,33 +53,10 @@ async function captureInfo<T>(fn: () => Promise<T>): Promise<{ value: T; lines: 
   }
 }
 
-// OFF-path GET opens a real SSE stream. With the B-497 gate on, handle() then awaits
-// res.clone().json() for coverage recording, i.e. until the 15 s B-365 close — so the
-// OFF-path GET tests run with B497_LIMIT_IN_HANDLER=false (no `source`, returns at
-// once). The 15 s close timer still holds the process open; `after` exits it.
-async function offGet(path: string, opts: Opts, flag: string | undefined) {
-  const { value: res, lines } = await captureInfo(() =>
-    withEnv('B497_LIMIT_IN_HANDLER', 'false', () => withFlag(flag, () => handle(getReq(path), opts))),
-  );
-  await res.body?.cancel();
-  return { res, lines };
-}
-
 for (const ch of CHANNELS) {
-  for (const flag of [undefined, 'false', 'TRUE', '1', ' true']) {
-    test(`[a] ${ch.name}: flag ${JSON.stringify(flag)} → GET SSE unchanged (200 event-stream)`, async () => {
-      const { res, lines } = await offGet(ch.path, ch.opts, flag);
-      assert.equal(res.status, 200);
-      assert.equal(res.headers.get('content-type'), 'text/event-stream');
-      assert.equal(lines.filter((l) => l.startsWith('[B365-DIAG]')).length, 1);
-      assert.equal(lines.filter((l) => l.startsWith('[B514]')).length, 0);
-    });
-  }
-
-  test(`[b] ${ch.name}: flag 'true' → 405 + Allow, empty body, < 1 s, identical DIAG line`, async () => {
-    const off = await offGet(ch.path, ch.opts, undefined);
+  test(`[b] ${ch.name}: GET SSE → 405 + Allow, empty body, < 1 s, one DIAG line`, async () => {
     const t0 = performance.now();
-    const { value: res, lines } = await captureInfo(() => withFlag('true', () => handle(getReq(ch.path), ch.opts)));
+    const { value: res, lines } = await captureInfo(() => handle(getReq(ch.path), ch.opts));
     const ms = performance.now() - t0;
 
     assert.equal(res.status, 405);
@@ -118,15 +65,15 @@ for (const ch of CHANNELS) {
     assert.equal((await res.arrayBuffer()).byteLength, 0);
     assert.ok(ms < 1000, `took ${ms.toFixed(0)} ms`);
 
-    const diagOn = lines.filter((l) => l.startsWith('[B365-DIAG]'));
-    const diagOff = off.lines.filter((l) => l.startsWith('[B365-DIAG]'));
-    assert.deepEqual(diagOn, diagOff, 'B365-DIAG GET line must be identical ON vs OFF');
+    const diag = lines.filter((l) => l.startsWith('[B365-DIAG]'));
+    assert.equal(diag.length, 1, 'exactly one B365-DIAG GET line');
+    assert.ok(diag[0].startsWith(`[B365-DIAG] path=${ch.path} accept_sse=true `), diag[0]);
     assert.deepEqual(lines.filter((l) => l.startsWith('[B514]')), [`[B514] get405 path=${ch.path}`]);
   });
 
-  test(`[c] ${ch.name}: flag 'true' → GET without text/event-stream untouched (406)`, async () => {
+  test(`[c] ${ch.name}: GET without text/event-stream untouched (406)`, async () => {
     const { value: res, lines } = await captureInfo(() =>
-      withFlag('true', () => handle(getReq(ch.path, { Accept: 'application/json' }), ch.opts)),
+      handle(getReq(ch.path, { Accept: 'application/json' }), ch.opts),
     );
     assert.equal(res.status, 406);
     assert.equal(lines.filter((l) => l.startsWith('[B514]')).length, 0);
@@ -137,21 +84,14 @@ for (const ch of CHANNELS) {
     ['tools/list', { jsonrpc: '2.0', id: 2, method: 'tools/list' }],
   ];
   for (const [name, body] of POSTS) {
-    test(`[d] ${ch.name}: POST ${name} byte-identical flag ON vs OFF`, async () => {
-      const run = async (flag: string | undefined) => {
-        const { value: res, lines } = await captureInfo(() => withFlag(flag, () => handle(postReq(ch.path, body), ch.opts)));
-        return { status: res.status, ct: res.headers.get('content-type'), body: Buffer.from(await res.arrayBuffer()), lines };
-      };
-      const off = await run(undefined);
-      const on = await run('true');
-      assert.equal(on.status, 200);
-      assert.equal(on.status, off.status);
-      assert.equal(on.ct, off.ct);
-      assert.ok(on.body.equals(off.body), `${name}: body bytes differ`);
-      assert.equal(on.lines.filter((l) => l.startsWith('[B514]')).length, 0);
+    test(`[d] ${ch.name}: POST ${name} still answered (200), no [B514] line`, async () => {
+      const { value: res, lines } = await captureInfo(() => handle(postReq(ch.path, body), ch.opts));
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get('content-type'), 'application/json');
+      await res.arrayBuffer();
+      assert.equal(lines.filter((l) => l.startsWith('[B514]')).length, 0);
     });
   }
 }
 
-// The flag-OFF GET tests leave 15 s SSE-close timers behind.
 after(() => setTimeout(() => process.exit(process.exitCode ?? 0), 50));

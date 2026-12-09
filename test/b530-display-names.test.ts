@@ -206,16 +206,14 @@ for (const [label, opts] of [['/mcp', CLAUDE], ['/mcp/openai', OPENAI]] as Array
   });
 
   test(`${label} optimize_cart excluded_stale_offers + savings lines`, async () => {
-    const prev = process.env.B519_STALE_PRICE_ENABLED;
-    process.env.B519_STALE_PRICE_ENABLED = 'true';
-    try {
+    {
       const api = { ...OPTIMIZE, excluded_stale_offers: { count: 2, shops: ['Bike-Components', 'Hibike'] } };
       const r = await call({ optimize: api }, 'optimize_cart', { eans: [EAN1, EAN2] }, opts);
       assert.ok(!r.isError, r.text);
       assertWebsiteNames('optimize_cart-stale', r.text, r.sc, opts);
       assert.ok(r.text.includes('bike-components, HiBike'));
       assert.deepEqual(r.sc.excluded_stale_offers.shops, ['bike-components', 'HiBike']);
-    } finally { if (prev === undefined) delete process.env.B519_STALE_PRICE_ENABLED; else process.env.B519_STALE_PRICE_ENABLED = prev; }
+    }
   });
 
   test(`${label} get_shop_info`, async () => {

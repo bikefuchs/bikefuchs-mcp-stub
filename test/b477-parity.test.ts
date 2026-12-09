@@ -1,19 +1,19 @@
 /**
  * B-477 parity test — the early exit for initialize / ping / notifications/initialized
- * must answer byte-identically to the full server path, for both channels.
+ * must answer identically to the full server path, for both channels. The early exit is
+ * unconditional since B-593 (the B477_EARLY_EXIT_ENABLED env var is retired).
  *
- * Drives the REAL exports from app/lib/mcpServer.ts: handle() (full path, flag OFF) and
- * b477EarlyExit() (flag ON). Expected bytes come from the full path itself and from the
- * production golden files in test/fixtures/b477/ — never from a copied string.
+ * Drives the REAL exports from app/lib/mcpServer.ts: b477EarlyExit() and inProcessMcpResult()
+ * (a freshly built full server). Expected bytes come from the production golden files in
+ * test/fixtures/b477/ and from the full server itself — never from a copied string.
  *
- *   [a] flag ON:  early exit == full path (status, content-type, mcp-session-id, body bytes)
- *   [b] flag ON:  early exit == production golden file for cases a–e
- *   [c] flag ON:  every fall-through input returns null
- *   [d] flag OFF: returns null for every input, before touching the request at all
- *   [e] flag ON:  the B-365 POST census line still fires on the early path
+ *   [a] early exit result == full server result (initialize / ping)
+ *   [b] early exit == production golden file for cases a–e (bytes)
+ *   [c] every fall-through input returns null
+ *   [e] the B-365 POST census line still fires on the early path
  *   [f] tools/list fingerprints unchanged (hard rule for B-477)
- *   [g] the "[B477] early" marker: exactly one per answered request (flag ON), none on
- *       fall-through or with the flag OFF — and on console.info, which Vercel keeps
+ *   [g] the "[B477] early" marker: exactly one per answered request, none on
+ *       fall-through — and on console.info, which Vercel keeps
  *
  * Run: npm run test:b477
  */
@@ -23,9 +23,8 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { NextRequest } from 'next/server';
-import { b477EarlyExit, handle } from '../app/lib/mcpServer';
+import { b477EarlyExit, handle, inProcessMcpResult } from '../app/lib/mcpServer';
 
-const FLAG = 'B477_EARLY_EXIT_ENABLED';
 const FIXTURES = join(__dirname, 'fixtures', 'b477');
 
 type Opts = { feedOnly: boolean; renderProfile?: 'claude' | 'openai' };
@@ -99,19 +98,6 @@ async function snapshot(res: Response): Promise<Snapshot> {
   };
 }
 
-// Env and console are process-global; node:test runs top-level tests in one file in series.
-async function withFlag<T>(value: string | undefined, fn: () => Promise<T>): Promise<T> {
-  const saved = process.env[FLAG];
-  if (value === undefined) delete process.env[FLAG];
-  else process.env[FLAG] = value;
-  try {
-    return await fn();
-  } finally {
-    if (saved === undefined) delete process.env[FLAG];
-    else process.env[FLAG] = saved;
-  }
-}
-
 // Silences the [B365-DIAG] census and [B477] marker lines both paths print, and records
 // them for [e] and [g]. console.log is recorded separately: Vercel production drops it,
 // so a marker there would be invisible.
@@ -132,14 +118,9 @@ async function captureInfo<T>(fn: () => Promise<T>): Promise<{ value: T; lines: 
   }
 }
 
-const fullPath = (ch: (typeof CHANNELS)[number], c: Case) =>
-  withFlag(undefined, async () => snapshot(await handle(makeRequest(ch.url, c) as unknown as NextRequest, ch.opts)));
-
 async function earlyExit(ch: (typeof CHANNELS)[number], c: Case): Promise<Snapshot | null> {
-  return withFlag('true', async () => {
-    const res = await b477EarlyExit(makeRequest(ch.url, c), ch.opts);
-    return res ? snapshot(res) : null;
-  });
+  const res = await b477EarlyExit(makeRequest(ch.url, c), ch.opts);
+  return res ? snapshot(res) : null;
 }
 
 function assertSame(actual: Snapshot, expected: Snapshot, label: string): void {
@@ -165,17 +146,25 @@ function readGolden(fixture: string, name: string): Snapshot {
 }
 
 for (const ch of CHANNELS) {
-  test(`[a] ${ch.name}: flag ON early exit == full path`, async () => {
+  test(`[a] ${ch.name}: early exit result == full server result`, async () => {
     await captureInfo(async () => {
       for (const [name, c] of Object.entries({ ...GOLDEN_CASES, ...EXTRA_CASES })) {
         const early = await earlyExit(ch, c);
         assert.ok(early, `${name}: early exit returned null`);
-        assertSame(early, await fullPath(ch, c), `${ch.name} ${name}`);
+        const body = c.body as { method: string; params?: Record<string, unknown> };
+        if (body.method === 'notifications/initialized') {
+          assert.equal(early.status, 202, `${name}: bare 202`);
+          assert.equal(early.body.length, 0, `${name}: empty body`);
+          continue;
+        }
+        const parsed = JSON.parse(early.body.toString()) as { result: unknown; id: unknown };
+        const full = await inProcessMcpResult(ch.opts, { method: body.method, params: body.params });
+        assert.deepEqual(parsed.result, full, `${ch.name} ${name}: result differs from the full server`);
       }
     });
   });
 
-  test(`[b] ${ch.name}: flag ON early exit == production golden file`, async () => {
+  test(`[b] ${ch.name}: early exit == production golden file`, async () => {
     await captureInfo(async () => {
       for (const [name, c] of Object.entries(GOLDEN_CASES)) {
         // Guard against the fixture and the test case drifting apart.
@@ -188,36 +177,17 @@ for (const ch of CHANNELS) {
     });
   });
 
-  test(`[c] ${ch.name}: flag ON fall-through inputs return null`, async () => {
+  test(`[c] ${ch.name}: fall-through inputs return null`, async () => {
     await captureInfo(async () => {
       for (const [name, c] of Object.entries(FALL_THROUGH_CASES)) {
         assert.equal(await earlyExit(ch, c), null, `${name}: early exit must fall through`);
       }
-      const get = await withFlag('true', () => b477EarlyExit(makeRequest(ch.url, { body: null }, 'GET'), ch.opts));
+      const get = await b477EarlyExit(makeRequest(ch.url, { body: null }, 'GET'), ch.opts);
       assert.equal(get, null, 'GET must fall through');
     });
   });
 
-  test(`[d] ${ch.name}: flag OFF returns null for every input, before any work`, async () => {
-    const all = { ...GOLDEN_CASES, ...EXTRA_CASES, ...FALL_THROUGH_CASES };
-    for (const flag of [undefined, '', 'false', 'TRUE', 'True', ' true', 'true ', '1', 'yes']) {
-      await withFlag(flag, async () => {
-        for (const [name, c] of Object.entries(all)) {
-          assert.equal(await b477EarlyExit(makeRequest(ch.url, c), ch.opts), null, `flag=${JSON.stringify(flag)} ${name}`);
-        }
-        // "Before any work": a request whose every property access throws must still
-        // produce null, so not even the method, headers or body are read.
-        const untouchable = new Proxy({} as Request, {
-          get(_t, prop) {
-            throw new Error(`flag OFF touched request.${String(prop)}`);
-          },
-        });
-        assert.equal(await b477EarlyExit(untouchable, ch.opts), null, `flag=${JSON.stringify(flag)} untouchable`);
-      });
-    }
-  });
-
-  test(`[e] ${ch.name}: flag ON early path keeps the B-365 POST census line`, async () => {
+  test(`[e] ${ch.name}: early path keeps the B-365 POST census line`, async () => {
     for (const [name, c, method] of [
       ['initialize', GOLDEN_CASES.a_init_20250618, 'initialize'],
       ['ping', GOLDEN_CASES.e_ping, 'ping'],
@@ -249,17 +219,15 @@ const TOOLS_LIST_ID1: Case = { body: { jsonrpc: '2.0', id: 1, method: 'tools/lis
 // get_best_price prices[] gains OPTIONAL `price_guarantee`. Verified by diff against f2787be5: no name, description, input
 // schema, annotation or required-field change; version 2.5.1 → 2.6.0 (serverInfo, server.json).
 const TOOLS_LIST_FINGERPRINTS: Record<string, { bytes: number; sha256: string }> = {
-  '/mcp': { bytes: 16171, sha256: '52e86e1f17738410645c2a997df3649d4f5d2dc4a83e2fb5d48668d40d8a4171' },
-  '/mcp/openai': { bytes: 17963, sha256: 'e0e129fc33f37f2cb7128f6f4b81fe85710ee5bc72a52fd0c8d79e2254305c76' },
+  '/mcp': { bytes: 16731, sha256: 'cb24e831841441dcec3ce96a106d0da76e9b3e26e79288d92029b083200232b1' },
+  '/mcp/openai': { bytes: 18523, sha256: '805ce4838a921f5ecb792e2cb8c3f7c1a1e15114b490af2764260d0bcfb95e68' },
 };
 
 for (const ch of CHANNELS) {
-  for (const flag of [undefined, 'true']) {
-    test(`[f] ${ch.name}: tools/list fingerprint unchanged (flag ${flag ? 'ON' : 'OFF'})`, async () => {
-      const { value } = await captureInfo(() =>
-        withFlag(flag, async () =>
-          snapshot(await handle(makeRequest(ch.url, TOOLS_LIST_ID1) as unknown as NextRequest, ch.opts)),
-        ),
+  {
+    test(`[f] ${ch.name}: tools/list fingerprint unchanged`, async () => {
+      const { value } = await captureInfo(async () =>
+        snapshot(await handle(makeRequest(ch.url, TOOLS_LIST_ID1) as unknown as NextRequest, ch.opts)),
       );
       const want = TOOLS_LIST_FINGERPRINTS[ch.name];
       assert.equal(value.body.length, want.bytes, 'tools/list bytes');
@@ -284,7 +252,7 @@ const markers = (lines: string[]) => lines.filter((l) => l.includes('[B477]'));
 for (const ch of CHANNELS) {
   const path = new URL(ch.url).pathname;
 
-  test(`[g] ${ch.name}: flag ON answered request logs exactly one [B477] marker`, async () => {
+  test(`[g] ${ch.name}: answered request logs exactly one [B477] marker`, async () => {
     for (const [name, c] of Object.entries({ ...GOLDEN_CASES, ...EXTRA_CASES })) {
       const { value, lines, logLines } = await captureInfo(() => earlyExit(ch, c));
       assert.ok(value, `${name}: early exit returned null`);
@@ -293,20 +261,10 @@ for (const ch of CHANNELS) {
     }
   });
 
-  test(`[g] ${ch.name}: flag ON fall-through logs no [B477] marker`, async () => {
+  test(`[g] ${ch.name}: fall-through logs no [B477] marker`, async () => {
     for (const [name, c] of Object.entries(FALL_THROUGH_CASES)) {
       const { value, lines, logLines } = await captureInfo(() => earlyExit(ch, c));
       assert.equal(value, null, name);
-      assert.deepEqual(markers([...lines, ...logLines]), [], name);
-    }
-  });
-
-  test(`[g] ${ch.name}: flag OFF logs no [B477] marker, early exit or full path`, async () => {
-    for (const [name, c] of Object.entries({ ...GOLDEN_CASES, ...EXTRA_CASES, ...FALL_THROUGH_CASES })) {
-      const { lines, logLines } = await captureInfo(async () => {
-        await withFlag(undefined, () => b477EarlyExit(makeRequest(ch.url, c), ch.opts));
-        await fullPath(ch, c);
-      });
       assert.deepEqual(markers([...lines, ...logLines]), [], name);
     }
   });

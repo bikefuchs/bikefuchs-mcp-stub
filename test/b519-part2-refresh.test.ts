@@ -1,7 +1,7 @@
 /**
- * B-519 part 2 test — with B519_STALE_PRICE_ENABLED=true the stub waits and re-fetches when a
+ * B-519 part 2 test — the stub waits and re-fetches when a
  * price is stale (get_best_price, find_alternatives_for_product) or when optimize_cart hits the
- * stale-prices recovery case. At most 2 extra fetches. Flag OFF ⇒ exactly one fetch.
+ * stale-prices recovery case. At most 2 extra fetches (unconditional since B-593).
  *
  * The main app is mocked with a per-call reply sequence; the 3 s wait is shortened by the test hook.
  *
@@ -13,7 +13,6 @@ import type { NextRequest } from 'next/server';
 import { handle, __b519SetRefetchWaitMsForTest } from '../app/lib/mcpServer';
 
 const HEADERS = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' };
-const FLAG = 'B519_STALE_PRICE_ENABLED';
 const HOUR = 60 * 60 * 1000;
 const STALE_ISO = new Date(Date.now() - 100 * HOUR).toISOString();
 const FRESH_ISO = new Date(Date.now() - 60 * 1000).toISOString();
@@ -34,9 +33,7 @@ const products = (bcPrice: number, asOf: string | undefined, extra: unknown[] = 
     .sort((a: any, b: any) => a.price - b.price),
 });
 
-async function run(flag: string | undefined, waitMs: number, replies: Reply[], body: unknown, opts: Opts) {
-  const prev = process.env[FLAG];
-  if (flag === undefined) delete process.env[FLAG]; else process.env[FLAG] = flag;
+async function run(waitMs: number, replies: Reply[], body: unknown, opts: Opts) {
   __b519SetRefetchWaitMsForTest(waitMs);
   const origFetch = globalThis.fetch;
   const origInfo = console.info;
@@ -61,13 +58,12 @@ async function run(flag: string | undefined, waitMs: number, replies: Reply[], b
   } finally {
     globalThis.fetch = origFetch; console.info = origInfo;
     __b519SetRefetchWaitMsForTest(3000);
-    if (prev === undefined) delete process.env[FLAG]; else process.env[FLAG] = prev;
   }
 }
 const tool = (name: string, args: Record<string, unknown>) => ({ method: 'tools/call', params: { name, arguments: args } });
 const GBP = tool('get_best_price', { ean: EAN, country: 'DE' });
 const ALT = tool('find_alternatives_for_product', { ean: EAN, country: 'DE' });
-const on = (replies: Reply[], body: unknown, opts: Opts = { feedOnly: false }, waitMs = 20) => run('true', waitMs, replies, body, opts);
+const on = (replies: Reply[], body: unknown, opts: Opts = { feedOnly: false }, waitMs = 20) => run(waitMs, replies, body, opts);
 
 const PROFILES: Array<[string, Opts]> = [['/mcp', { feedOnly: false }], ['/mcp/openai', { feedOnly: true, renderProfile: 'openai' }]];
 
@@ -133,23 +129,16 @@ for (const [label, opts] of PROFILES) {
     assert.equal(out.result!.structuredContent!.cheapest_shop, 'BOC24');
   });
 
-  test(`[g] ${label} flag OFF: exactly one fetch, nothing added even though a price is stale`, async () => {
-    const { out, calls } = await run(undefined, 20, [products(42.99, STALE_ISO), products(42.99, FRESH_ISO)], GBP, opts);
-    assert.equal(calls, 1);
-    const sc = out.result!.structuredContent!;
-    assert.ok(!('refresh_pending' in sc) && !('price_stale' in (sc.prices as Sc[])[0]!));
-    assert.ok(!out.result!.content[0]!.text.includes('⏳'));
-  });
 }
 
 test('[h] default wait is 3000 ms between fetches (one real-time check)', async () => {
-  const { calls, ms } = await run('true', 3000, [products(42.99, STALE_ISO), products(42.99, FRESH_ISO)], GBP, { feedOnly: false });
+  const { calls, ms } = await run(3000, [products(42.99, STALE_ISO), products(42.99, FRESH_ISO)], GBP, { feedOnly: false });
   assert.equal(calls, 2);
   assert.ok(ms >= 2900 && ms < 6000, `waited ~3 s (${ms} ms)`);
 });
 
 test('[i] worst case adds exactly 2 waits (3 s each ⇒ 6 s) — checked with a scaled wait', async () => {
-  const { calls, ms } = await run('true', 200, [products(42.99, STALE_ISO)], GBP, { feedOnly: false });
+  const { calls, ms } = await run(200, [products(42.99, STALE_ISO)], GBP, { feedOnly: false });
   assert.equal(calls, 3);
   assert.ok(ms >= 380, `two waits happened (${ms} ms)`);
 });
@@ -178,8 +167,6 @@ for (const [label, opts] of PROFILES) {
     assert.equal(r.calls, 1);
     assert.equal(r.out.result!.isError, true);
     assert.equal(r.b519Logs.length, 0);
-    const off = await run(undefined, 20, [RECOVERY], OPT, opts);
-    assert.equal(r.out.result!.content[0]!.text, off.out.result!.content[0]!.text, 'recovery text byte-identical to flag OFF');
   });
 
   test(`[k] ${label} optimize_cart: success + excluded → 1st retry has no excluded ⇒ final result is the retry`, async () => {
@@ -230,12 +217,6 @@ for (const [label, opts] of PROFILES) {
     assert.equal(r.calls, 1);
   });
 
-  test(`[q] ${label} optimize_cart flag OFF: success + excluded is one call, nothing added`, async () => {
-    const r = await run(undefined, 20, [OK_EXCL, OK_FRESH], OPT, opts);
-    assert.equal(r.calls, 1);
-    assert.ok(!('excluded_stale_offers' in r.out.result!.structuredContent!));
-    assert.equal(r.b519Logs.length, 0);
-  });
 }
 
 // ── timing log ───────────────────────────────────────────────────────────────
@@ -267,13 +248,12 @@ test('[u] log: re-fetch error ⇒ result=kept_previous', async () => {
   assert.match(r.b519Logs[0]!, LOG_RE('get_best_price', 'mcp', EAN, 2, '20', 'true,true', 'kept_previous'));
 });
 
-test('[v] log: absent when no extra fetch happens (no stale entry) and when the flag is OFF', async () => {
+test('[v] log: absent when no extra fetch happens (no stale entry)', async () => {
   assert.equal((await on([products(42.99, FRESH_ISO)], GBP)).b519Logs.length, 0);
-  assert.equal((await run(undefined, 20, [products(42.99, STALE_ISO)], GBP, { feedOnly: false })).b519Logs.length, 0);
 });
 
 // ── tools/list ───────────────────────────────────────────────────────────────
-test('[p] tools/list flag ON declares refresh_pending / retry_after_seconds as optional on both endpoints', async () => {
+test('[p] tools/list declares refresh_pending / retry_after_seconds as optional on both endpoints', async () => {
   for (const [, opts] of PROFILES) {
     const { out } = await on([{}], { method: 'tools/list', params: {} }, opts);
     const tools = (out as unknown as { result: { tools: Array<{ name: string; outputSchema: any }> } }).result.tools;

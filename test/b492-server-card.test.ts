@@ -42,26 +42,19 @@ async function quiet<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 async function mcpResult(message: object): Promise<Record<string, unknown>> {
-  const saved = process.env.B477_EARLY_EXIT_ENABLED;
-  delete process.env.B477_EARLY_EXIT_ENABLED; // full server path
-  try {
-    const res = await quiet(() =>
-      handle(
-        new Request('https://mcp.bikefuchs.com/mcp', {
-          method: 'POST',
-          headers: HEADERS,
-          body: JSON.stringify({ jsonrpc: '2.0', id: 1, ...message }),
-        }) as unknown as NextRequest,
-        { feedOnly: false },
-      ),
-    );
-    assert.equal(res.status, 200);
-    const json = (await res.json()) as { result: Record<string, unknown> };
-    return json.result;
-  } finally {
-    if (saved === undefined) delete process.env.B477_EARLY_EXIT_ENABLED;
-    else process.env.B477_EARLY_EXIT_ENABLED = saved;
-  }
+  const res = await quiet(() =>
+    handle(
+      new Request('https://mcp.bikefuchs.com/mcp', {
+        method: 'POST',
+        headers: HEADERS,
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, ...message }),
+      }) as unknown as NextRequest,
+      { feedOnly: false },
+    ),
+  );
+  assert.equal(res.status, 200);
+  const json = (await res.json()) as { result: Record<string, unknown> };
+  return json.result;
 }
 
 type Tool = { name: string; inputSchema: { properties?: Record<string, unknown> } };

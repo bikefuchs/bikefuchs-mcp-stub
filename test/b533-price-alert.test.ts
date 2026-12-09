@@ -343,13 +343,13 @@ test('mapAlertResponse: 200 with an unknown state is not success', () => {
 });
 
 // ── 6. tools/list fingerprints (bytes + sha256) ───────────────────────────────────────────────────────────────────────
-// -main = captured from unmodified origin/main (a0515b1 = production); -on = baseline of THIS branch with the profile's flag ON.
+// -main = captured from origin/main with the B-519 schema fields now unconditional (B-593; +965 bytes of pure insertions vs the earlier capture); -on = baseline of THIS branch with the profile's flag ON.
 const sha = (b: string | Buffer) => createHash('sha256').update(b).digest('hex');
 const PINNED: Record<string, { bytes: number; sha256: string }> = {
-  'tools-list-main.claude': { bytes: 24924, sha256: 'ffd1bc8d37567c4fcd4e7a8e5b0c2e21a1c16ecfbd6e4427f2421aea439e82d3' },
-  'tools-list-on.claude': { bytes: 29821, sha256: 'c64137281a82294e0b571163da65b4f4dd61e455fc6d1784c8e7888be7cfc610' },
-  'tools-list-main.openai': { bytes: 28430, sha256: 'def9b1bcaa13e1b16cac0e241ee7e0f6d4480866d1a0af23320305847cd19c1f' },
-  'tools-list-on.openai': { bytes: 33327, sha256: '308ba45848f0694f39807a8e08c3700a6da2ceca09ed6233ce30a36805598a95' },
+  'tools-list-main.claude': { bytes: 25889, sha256: '502e101f87a38d8eac4d1203d40c5bdd26aee0d02ccea5e905e2c3b1f0f0eaf7' },
+  'tools-list-on.claude': { bytes: 30786, sha256: 'f6e72b3fd4eab7e85b3a772e0e0c6cd1b4ffd393c91300c4879b5e7623a4c688' },
+  'tools-list-main.openai': { bytes: 29395, sha256: '7936d63bf9d32b772139cd82e2873b5aea6cb4f0fbf4286ce3d67de9b6bd90c7' },
+  'tools-list-on.openai': { bytes: 34292, sha256: '74e1acc786b6d972c88f162191afcfe3a962d9634bf6c731357e9793561322a5' },
 };
 for (const p of PROFILES) {
   for (const mode of ['main', 'on'] as const) {
@@ -375,8 +375,8 @@ const NL_SENTENCE = 'Mit dem Klick bestätigst du auch die Neuigkeiten von Bikef
 const NL_OFFER = ALERT_OFFER_TEXT_NEWSLETTER_DE;
 const NL_REPLY = (mail: string, t: string) => `Fast geschafft: Wir haben eine Bestätigungsmail an ${mail} geschickt. Erst nach dem Klick darin ist der Preisalarm aktiv (Wunschpreis ${t} €, läuft 90 Tage). Mit dem Klick bestätigst du auch die Neuigkeiten von Bikefuchs. Für den Preisalarm speichern wir deine Adresse höchstens bis 30 Tage nach Ablauf oder Abmeldung, für die Neuigkeiten bis du sie abbestellst.`;
 const NL_PINNED: Record<string, { bytes: number; sha256: string }> = {
-  'tools-list-nl.claude': { bytes: 31232, sha256: '1ab48d5259118f284d9f1f238727d37f0e2122f0df35bb3ef3ab4e73f250a22e' },
-  'tools-list-nl.openai': { bytes: 34738, sha256: '3852805b1b953b99be4f31f9ccebc5bfe098cb591c8c5d47db8c7a7ff5d7670b' },
+  'tools-list-nl.claude': { bytes: 32197, sha256: '8f91ddee16f49bdddc904b0010b7850a4cefc673f2691b72f5df335310d79650' },
+  'tools-list-nl.openai': { bytes: 35703, sha256: '8f8e3a9ae1c983447db7ed3e2bdcb72986764e1c081227a4876df274cb117573' },
 };
 const OK_BODY = { success: true, state: 'confirmation_sent', baselineTotal: 100, itemCount: 2, dropped: [], targetTotal: 89.9 };
 const alertCalls = (seen: Seen[]) => seen.filter(s => s.url === '/api/alerts');

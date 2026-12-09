@@ -1,18 +1,17 @@
 /**
  * B-404 test — resolve_product turns the main app's failure `reason` into the right answer
- * (switch B404_STUB_REASONS_ENABLED). Drives the REAL handler through the SDK on both profiles
+ * (unconditional since B-593; B404_STUB_REASONS_ENABLED is retired). Drives the REAL handler through the SDK on both profiles
  * (so outputSchema validation is exercised); only global.fetch is mocked.
  *
- *   ON : unsupported_url / not_found / not_in_catalog → normal not_resolved + T1
+ *   unsupported_url / not_found / not_in_catalog → normal not_resolved + T1
  *        delisted → normal not_resolved + T3 (+ product_name)
  *        read_failed, non-2xx without reason, abort/network/non-JSON → isError + directive + T2
  *        bad_request / no_identifier → unchanged
- *   OFF: every one of those responses is exactly today's text
- *   tools/list fingerprints unchanged with the switch ON and OFF
+ *   tools/list fingerprints unchanged
  *
  * Run: node --import tsx --test test/b404-resolve-reasons.test.ts
  */
-import { test, beforeEach, afterEach } from 'node:test';
+import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import type { NextRequest } from 'next/server';
@@ -33,12 +32,8 @@ const PROFILES: Array<{ name: Profile; url: string; opts: { feedOnly: boolean; r
   { name: 'openai', url: 'https://mcp.bikefuchs.com/mcp/openai', opts: { feedOnly: true, renderProfile: 'openai' }, footer: FOOTER_OPENAI },
 ];
 
-const ORIGINAL_SWITCH = process.env.B404_STUB_REASONS_ENABLED;
 const ORIGINAL_FETCH = globalThis.fetch;
-beforeEach(() => { delete process.env.B404_STUB_REASONS_ENABLED; });
 afterEach(() => {
-  if (ORIGINAL_SWITCH === undefined) delete process.env.B404_STUB_REASONS_ENABLED;
-  else process.env.B404_STUB_REASONS_ENABLED = ORIGINAL_SWITCH;
   globalThis.fetch = ORIGINAL_FETCH;
 });
 
@@ -121,8 +116,7 @@ const FIXTURES: Array<{ name: string; mock: Mock; on: Expect; off: (footer: stri
 
 for (const p of PROFILES) {
   for (const fx of FIXTURES) {
-    test(`ON  · ${p.name} · ${fx.name}`, async () => {
-      process.env.B404_STUB_REASONS_ENABLED = 'true';
+    test(`${p.name} · ${fx.name}`, async () => {
       const r = await resolveCall(p, fx.mock);
       const text = r.content[0].text;
 
@@ -155,40 +149,26 @@ for (const p of PROFILES) {
         assert.equal(r.structuredContent, undefined);
       }
     });
-
-    test(`OFF · ${p.name} · ${fx.name} → today's exact text`, async () => {
-      for (const v of [undefined, 'TRUE', '1', '']) {
-        if (v === undefined) delete process.env.B404_STUB_REASONS_ENABLED; else process.env.B404_STUB_REASONS_ENABLED = v;
-        const r = await resolveCall(p, fx.mock);
-        assert.equal(r.isError, true, `switch=${JSON.stringify(v)}`);
-        assert.equal(r.content[0].text, fx.off(p.footer), `switch=${JSON.stringify(v)}`);
-        assert.equal(r.structuredContent, undefined);
-      }
-    });
   }
 }
 
 test('the three German user texts are verbatim (T1/T2/T3)', async () => {
-  process.env.B404_STUB_REASONS_ENABLED = 'true';
   const p = PROFILES[0];
   assert.ok((await resolveCall(p, { kind: 'json', status: 400, body: body('x', 'unsupported_url') })).content[0].text.includes(T1));
   assert.ok((await resolveCall(p, { kind: 'json', status: 502, body: body('x', 'read_failed') })).content[0].text.includes(T2));
   assert.ok((await resolveCall(p, { kind: 'json', status: 404, body: body('x', 'delisted') })).content[0].text.includes(T3));
 });
 
-// ── tools/list must not move (switch ON and OFF) ───────────────────────────────
+// ── tools/list must not move ───────────────────────────────
 // B-522 follow-up 2026-10-23: q description no longer claims description/spec search
 const FINGERPRINTS: Record<string, { bytes: number; sha256: string }> = {
-  claude: { bytes: 16171, sha256: '52e86e1f17738410645c2a997df3649d4f5d2dc4a83e2fb5d48668d40d8a4171' },
-  openai: { bytes: 17963, sha256: 'e0e129fc33f37f2cb7128f6f4b81fe85710ee5bc72a52fd0c8d79e2254305c76' },
+  claude: { bytes: 16731, sha256: 'cb24e831841441dcec3ce96a106d0da76e9b3e26e79288d92029b083200232b1' },
+  openai: { bytes: 18523, sha256: '805ce4838a921f5ecb792e2cb8c3f7c1a1e15114b490af2764260d0bcfb95e68' },
 };
 for (const p of PROFILES) {
-  for (const on of [false, true]) {
-    test(`tools/list fingerprint unchanged · ${p.name} · switch ${on ? 'ON' : 'OFF'}`, async () => {
-      if (on) process.env.B404_STUB_REASONS_ENABLED = 'true';
-      const { raw } = await rpc(p, { jsonrpc: '2.0', id: 1, method: 'tools/list' });
-      assert.equal(raw.length, FINGERPRINTS[p.name].bytes);
-      assert.equal(createHash('sha256').update(raw).digest('hex'), FINGERPRINTS[p.name].sha256);
-    });
-  }
+  test(`tools/list fingerprint unchanged · ${p.name}`, async () => {
+    const { raw } = await rpc(p, { jsonrpc: '2.0', id: 1, method: 'tools/list' });
+    assert.equal(raw.length, FINGERPRINTS[p.name].bytes);
+    assert.equal(createHash('sha256').update(raw).digest('hex'), FINGERPRINTS[p.name].sha256);
+  });
 }
