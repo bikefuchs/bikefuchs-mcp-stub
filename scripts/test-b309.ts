@@ -7,10 +7,13 @@
  * "best price / all-uncertain / out-of-stock" branch and the trophy `find` are asserted
  * by replaying the exact expressions from the tool code using those real helpers/constants.
  *
+ * B-593: the B309_STUB_UNCERTAIN_ENABLED flag is retired (ON is unconditional on /mcp), so the
+ * former flag-OFF sections are gone; the openai profile never applies the downgrade.
+ *
  * Run: npx tsx scripts/test-b309.ts
  */
 import {
-  b309StubUncertainEnabled,
+  b309RowsForProfile,
   isVariantUncertain,
   b309WinnerEligible,
   b309StockLabel,
@@ -55,16 +58,6 @@ function outOfStockOrUncertainLine(rows: Row[], todayLineWhenNone: string): stri
 }
 const GBP_OOS = "**Currently out of stock at every shop listed — no in-stock best price available.**";
 
-function withFlag(v: string | undefined, fn: () => void) {
-  const prev = process.env.B309_STUB_UNCERTAIN_ENABLED;
-  if (v === undefined) delete process.env.B309_STUB_UNCERTAIN_ENABLED;
-  else process.env.B309_STUB_UNCERTAIN_ENABLED = v;
-  try { fn(); } finally {
-    if (prev === undefined) delete process.env.B309_STUB_UNCERTAIN_ENABLED;
-    else process.env.B309_STUB_UNCERTAIN_ENABLED = prev;
-  }
-}
-
 const uncertainInStock: Row = { shop_id: "bike24", price: 10, in_stock: true, variantUncertain: true };
 const uncertainOOS: Row     = { shop_id: "bike24", price: 10, in_stock: false, variantUncertain: true };
 const certainInStock: Row   = { shop_id: "boc24",  price: 20, in_stock: true };
@@ -73,38 +66,26 @@ const fieldFalseInStock: Row= { shop_id: "boc24",  price: 20, in_stock: true, va
 
 console.log("\nB-309 acceptance\n");
 
-// ── FLAG OFF (unset) — everything byte-identical to today ────────────────────────
-console.log("[flag OFF — unset]");
-withFlag(undefined, () => {
-  assert(b309StubUncertainEnabled() === false, "flag getter false when unset");
-  assert(isVariantUncertain(uncertainInStock) === false, "isVariantUncertain false when flag OFF even if field true");
-  // winner + label identical to today across the M1 set
-  assert(b309Winner(M1_ROWS)?.shop_id === todayWinner(M1_ROWS)?.shop_id, "winner == today (bike24 crowned)");
-  assert(b309Winner(M1_ROWS)?.shop_id === "bike24", "OFF: bike24 is still crowned (today's behaviour)");
-  assert(M1_ROWS.every(r => b309StockLabel(r) === todayLabel(r)), "every row label == today (✅/❌)");
-  assert(outOfStockOrUncertainLine([uncertainOOS], GBP_OOS) === GBP_OOS, "OFF: all-uncertain edge falls back to today's OOS line");
-});
-
-// ── FLAG ON, field ABSENT — byte-identical to today ───────────────────────────────
-console.log("[flag ON — field absent on all rows]");
-withFlag("true", () => {
+// ── field ABSENT — byte-identical to today ───────────────────────────────
+console.log("[field absent on all rows]");
+{
   const rows: Row[] = [certainOOS, certainInStock]; // no variantUncertain field anywhere
   assert(b309Winner(rows)?.shop_id === todayWinner(rows)?.shop_id, "field-absent: winner == today");
   assert(rows.every(r => b309StockLabel(r) === todayLabel(r)), "field-absent: labels == today");
-});
+}
 
-// ── FLAG ON, field FALSE — byte-identical to today ────────────────────────────────
-console.log("[flag ON — field present and false]");
-withFlag("true", () => {
+// ── field FALSE — byte-identical to today ────────────────────────────────
+console.log("[field present and false]");
+{
   assert(isVariantUncertain(fieldFalseInStock) === false, "field false ⇒ not uncertain");
   assert(b309WinnerEligible(fieldFalseInStock) === true, "field false in-stock ⇒ winner-eligible (today)");
   assert(b309StockLabel(fieldFalseInStock) === "✅", "field false in-stock ⇒ ✅ (today)");
-});
+}
 
-// ── FLAG ON, field TRUE — the downgrade ───────────────────────────────────────────
-console.log("[flag ON — field true (downgrade)]");
-withFlag("true", () => {
-  assert(isVariantUncertain(uncertainInStock) === true, "field true + flag ON ⇒ uncertain");
+// ── field TRUE — the downgrade ───────────────────────────────────────────
+console.log("[field true (downgrade)]");
+{
+  assert(isVariantUncertain(uncertainInStock) === true, "field true ⇒ uncertain");
   // precedence rule 1: overrides in_stock in BOTH directions
   assert(b309WinnerEligible(uncertainInStock) === false, "uncertain in_stock=true ⇒ NEVER crowned");
   assert(b309WinnerEligible(uncertainOOS) === false, "uncertain in_stock=false ⇒ still never crowned");
@@ -116,22 +97,32 @@ withFlag("true", () => {
   assert(b309WinnerEligible(certainInStock) === true, "certain in-stock row ⇒ winner-eligible");
   // M1 set: trophy moves off bike24 to the cheapest certain in-stock shop = boc24
   assert(b309Winner(M1_ROWS)?.shop_id === "boc24", "M1: trophy moves bike24 → boc24 (matches API cheapest)");
-});
+}
 
 // ── ALL-UNCERTAIN edge ────────────────────────────────────────────────────────────
-console.log("[flag ON — all in-stock rows uncertain]");
-withFlag("true", () => {
+console.log("[all in-stock rows uncertain]");
+{
   const allUncertain: Row[] = [uncertainInStock, { shop_id: "bike-discount", price: 12, in_stock: true, variantUncertain: true }];
   assert(b309Winner(allUncertain) === null, "no winner when every in-stock row is uncertain");
   assert(outOfStockOrUncertainLine(allUncertain, GBP_OOS) === B309_ALL_UNCERTAIN_LINE, "emits ⚠️ all-uncertain line, NOT the OOS line");
-});
+}
 
-console.log("[flag ON — no in-stock row AND no uncertain row]");
-withFlag("true", () => {
+console.log("[no in-stock row AND no uncertain row]");
+{
   const allOOS: Row[] = [certainOOS, { shop_id: "maciag", price: 30, in_stock: false }];
   assert(b309Winner(allOOS) === null, "no winner when all out of stock");
   assert(outOfStockOrUncertainLine(allOOS, GBP_OOS) === GBP_OOS, "genuine OOS ⇒ today's OOS line unchanged");
-});
+}
+
+// ── /mcp/openai never sees the marker ─────────────────────────────────────────────
+console.log("[openai profile — marker stripped, output unchanged]");
+{
+  const rows = b309RowsForProfile(M1_ROWS, "openai");
+  assert(rows.every(r => !("variantUncertain" in r)), "openai: no row carries variantUncertain");
+  assert(rows.every(r => b309StockLabel(r) === todayLabel(r)), "openai: every label == today (✅/❌)");
+  assert(b309Winner(rows)?.shop_id === todayWinner(rows)?.shop_id && b309Winner(rows)?.shop_id === "bike24", "openai: winner == today (bike24 still crowned)");
+  assert(b309RowsForProfile(M1_ROWS, "claude") === M1_ROWS, "claude: rows passed through untouched");
+}
 
 // ── Verbatim constants ────────────────────────────────────────────────────────────
 console.log("[verbatim strings]");

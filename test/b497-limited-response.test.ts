@@ -14,16 +14,16 @@
  * globalThis.fetch (a plain, configurable global — unlike an ES module's named
  * exports, which cannot be reassigned or reconfigured from outside the defining
  * module) is stubbed for the one Upstash command this file needs: `redis.pfcount()`
- * (app/lib/rateLimit.ts:81, `redis.pfcount(covKey(source))`). The installed
+ * (app/lib/rateLimit.ts, `redis.pfcount(covKey(source))`). The installed
  * @upstash/redis (1.38.0) auto-pipelines even a single, standalone command — verified
  * empirically (not from docs) by probing checkLimits() with a diagnostic fetch stub:
  * it POSTs to `<baseUrl>/pipeline` with body `[["pfcount", key]]` (an array of
  * command-arrays) and expects an array of `{result}` objects back, one per command,
  * NOT the flat `{result: N}` shape a non-pipelined single command would use. The stub
- * below returns a count above COVERAGE_CAP for that one command, so checkLimits'
- * SEQUENTIAL path (the default here — B368_PARALLEL_LIMITS_ENABLED is unset in this
- * process) returns {ok:false, reason:'coverage', retryAfter:3600} without ever
- * reaching burst.limit()'s sliding-window Lua script.
+ * below returns a count above COVERAGE_CAP for that command and an "allowed" result for
+ * burst.limit()'s sliding-window script (checkLimits issues both concurrently since B-368,
+ * unconditional since B-593), so checkLimits returns {ok:false, reason:'coverage',
+ * retryAfter:3600}: coverage is evaluated before burst.
  *
  * DEVIATION from the task prompt: that script's exact Upstash wire protocol
  * (EVALSHA/EVAL, script hash, response shape) is undocumented and version-specific
@@ -66,14 +66,18 @@ function stubPfcountHigh(): () => void {
     } catch {
       commands = [];
     }
-    if (commands.length > 0 && commands.every((c) => Array.isArray(c) && String(c[0]).toLowerCase() === 'pfcount')) {
-      return new Response(JSON.stringify(commands.map(() => ({ result: 10_000 }))), {
+    const name = (c: unknown) => (Array.isArray(c) ? String(c[0]).toLowerCase() : '');
+    if (commands.length > 0 && commands.every((c) => ['pfcount', 'evalsha', 'eval'].includes(name(c)))) {
+      // pfcount → above the coverage cap; the sliding-window script (burst.limit()) → "allowed"
+      // ([currentWindow, previousWindow, success]); its result must be well-formed because
+      // checkLimits issues both calls concurrently (B-368, unconditional since B-593).
+      return new Response(JSON.stringify(commands.map((c) => (name(c) === 'pfcount' ? { result: 10_000 } : { result: [[], [], 1] }))), {
         status: 200,
         headers: { 'content-type': 'application/json' },
       });
     }
-    // Any other command means the sequential short-circuit didn't happen as expected
-    // (e.g. burst.limit() got reached) — fail loudly rather than silently mis-stub.
+    // Any other command means the request shape is not what this stub models — fail loudly
+    // rather than silently mis-stub.
     throw new Error(`b497-limited-response stub: unexpected Upstash request body: ${bodyText}`);
   }) as typeof fetch;
   return () => {
