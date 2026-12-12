@@ -23,6 +23,7 @@
     "test:b581": "node --import tsx --test test/b581-session-analytics.test.ts",
     "test:b568-r2": "node --import tsx --test test/b568-r2.test.ts",
     "test:b568": "node --import tsx --test test/b568-lordgun.test.ts",
+    "test:b601": "node --import tsx --test test/b601-page-hits.test.ts",
     "test:bc-live": "node --import tsx --test test/bc-live-wait.test.ts"
   },
   "dependencies": {
