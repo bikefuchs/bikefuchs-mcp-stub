@@ -7,7 +7,7 @@ async function main() {
   const out: Record<string, unknown> = { instructions: mod.buildServerInstructions() };
   const rpc = async (method: string, params: unknown, opts: Record<string, unknown>) => {
     const res = await mod.handle(new Request('http://b568.test/mcp', { method: 'POST', headers: H, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) }) as unknown as NextRequest, opts);
-    const t = await res.text(); return t.split('\n').find(l => l.startsWith('data: ')) ?? t;
+    const t = await res.text(); return t.split('\n').find((l: string) => l.startsWith('data: ')) ?? t;
   };
   const origFetch = globalThis.fetch;
   globalThis.fetch = (async (input: unknown) => {
