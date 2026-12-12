@@ -19,9 +19,9 @@ const OPENAI: Opts = { feedOnly: true, renderProfile: 'openai' };
 const NB = / /g;
 
 const VARIANTS: Array<[string, string]> = [
-  ['0724901934607', 'burgtec black'], ['0724901934676', 'burgtec bullion gold'], ['0724901934621', 'deep blue'],
-  ['0724901934652', 'iron bro orange'], ['0724901934645', 'kash bronze'], ['0724901934638', 'purple rain'],
-  ['0724901934614', 'race red'], ['0724901934669', 'rhodium silver'], ['0724901934683', 'toxic barbie pink'],
+  ['0724901934607', 'Burgtec Black'], ['0724901934676', 'Burgtec Bullion Gold'], ['0724901934621', 'Deep Blue'],
+  ['0724901934652', 'Iron Bro Orange'], ['0724901934645', 'Kash Bronze'], ['0724901934638', 'Purple Rain'],
+  ['0724901934614', 'Race Red'], ['0724901934669', 'Rhodium Silver'], ['0724901934683', 'Toxic Barbie Pink'],
 ];
 const burgtec = (priced = false) => ({
   shop: 'bike-components', shop_id: 'bike-components', product_name: 'Burgtec Penthouse Flat MK5 B-Rage Edition Plattformpedale',
@@ -74,7 +74,7 @@ test('flag ON (claude): ONE hit for the Burgtec page with Deep Blue + the other 
     assert.equal(isError, false);
     assert.equal((text.match(/Burgtec Penthouse Flat MK5 B-Rage Edition Plattformpedale/g) ?? []).length, 1, 'one hit for the page');
     for (const [ean, label] of VARIANTS) assert.ok(text.includes(`${label}`) && text.includes(`EAN ${ean}`), `${label} + EAN listed`);
-    assert.ok(text.includes('deep blue') && text.includes('EAN 0724901934621'));
+    assert.ok(text.includes('Deep Blue') && text.includes('EAN 0724901934621'));
     assert.ok(text.includes('Preis nach Variantenwahl'));
     assert.ok(text.includes('Burgtec Penthouse Flat Pedal MK4'), 'priced list still rendered');
     assert.equal(sc!.page_hits.length, 1);
@@ -101,7 +101,7 @@ test('ask-the-user directive lives in content AND structuredContent (B-468), bot
 test('a priced variant shows its price; the others stay unpriced', async () => {
   await withFlag(true, async () => {
     const { text, sc } = await search(withHits([burgtec(true)]), CLAUDE);
-    assert.ok(/deep blue — \*\*119,90/.test(text.replace(/ /g, ' ')) || /deep blue — \*\*119[.,]90/.test(text));
+    assert.ok(/Deep Blue — \*\*119,90/.test(text.replace(/ /g, ' ')) || /Deep Blue — \*\*119[.,]90/.test(text));
     const v = sc!.page_hits[0].variants;
     assert.equal(v.filter((x: any) => typeof x.price === 'number').length, 1);
   });
@@ -111,7 +111,7 @@ test('page hits only (no priced results) still render + validate', async () => {
   await withFlag(true, async () => {
     const { text, sc, isError } = await search(withHits([burgtec()], []), CLAUDE);
     assert.equal(isError, false);
-    assert.ok(text.includes('diese Produktseiten passen') && text.includes('deep blue'));
+    assert.ok(text.includes('diese Produktseiten passen') && text.includes('Deep Blue'));
     assert.equal(sc!.total_results, 0);
   });
 });
