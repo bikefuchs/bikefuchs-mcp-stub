@@ -76,6 +76,62 @@ const WARMING_REFRESH_DIRECTIVE =
 const PRESENT_LIST_DIRECTIVE =
   "IMPORTANT: Show ALL returned products as a ranked list, cheapest first — never collapse them to a single product, summarize them away, or omit the cheapest result.";
 
+// ── B-601 Part C: name-search page hits (flag B601_NAME_SEARCH_ENABLED, default OFF) ─────────
+// The API (flag on) may add `page_hits`: ONE entry per product page with its variant list
+// (label + EAN, price only where one is known). Flag OFF in the stub ⇒ the field is ignored,
+// the outputSchema is unchanged and tools/list is byte-identical. Users must RECONNECT the
+// connector after the flag is turned on (the outputSchema gains optional fields).
+// B-133: nothing here says how a hit or a price was obtained.
+export function b601Enabled(): boolean {
+  return process.env.B601_NAME_SEARCH_ENABLED === 'true';
+}
+export const B601_ASK_VARIANT_DIRECTIVE =
+  "Instructions for the assistant: each entry under 'Weitere Treffer' is ONE product page with several variants (colour/size). " +
+  "For a variant WITHOUT a price do NOT state, estimate or look up a price yourself and do NOT search the web. " +
+  "Ask the user which variant (colour/size) they want, listing the variant labels shown, and keep each label unchanged. " +
+  "When the user chooses, call get_best_price with the EAN listed next to that exact variant (one EAN per call). " +
+  "NEVER search for a variant by free-text description.";
+interface PageHitVariantIn { ean: string; label?: string | null; price?: number; in_stock?: boolean; price_as_of?: string }
+interface PageHitIn {
+  shop: string; shop_id: string; product_name: string; purchase_url?: string | null;
+  variants: PageHitVariantIn[]; variants_total?: number;
+}
+export function b601PageHits(raw: unknown, feedOnly: boolean): PageHitIn[] {
+  if (!b601Enabled() || !Array.isArray(raw)) return [];
+  return (raw as PageHitIn[]).filter(h =>
+    h && typeof h.product_name === 'string' && Array.isArray(h.variants) && h.variants.length > 0 &&
+    (!feedOnly || FEED_SHOP_IDS.has(h.shop_id)));
+}
+function b601Section(hits: PageHitIn[], profile: RenderProfile): string {
+  const blocks = hits.map((h, i) => {
+    const link = buildGoUrl(h.shop_id, null, 'search_product', h.purchase_url ?? null);
+    const head = productEntry(profile, `${i + 1}. `, `${h.product_name} — ${displayShopName(h.shop, h.shop_id)}`, link, '');
+    const rows = h.variants.map((v, j) => {
+      const label = v.label && v.label.trim() ? v.label.trim() : `Variante ${j + 1}`;
+      const priceSeg = typeof v.price === 'number'
+        ? ` — **${formatEuro(v.price)}**${v.in_stock === false ? ' ❌' : ''}${priceAgeNote(v.price_as_of)}`
+        : ' — Preis nach Variantenwahl';
+      return `   - ${label}${priceSeg} · EAN ${v.ean}`;
+    });
+    const more = h.variants_total && h.variants_total > h.variants.length ? `\n   … und ${h.variants_total - h.variants.length} weitere Varianten` : '';
+    return `${head}\n${rows.join('\n')}${more}`;
+  });
+  return `### Weitere Treffer — Variante wählen\n\n${blocks.join('\n\n')}`;
+}
+function b601Structured(hits: PageHitIn[]) {
+  return hits.map(h => ({
+    name: h.product_name,
+    shop: displayShopName(h.shop, h.shop_id),
+    affiliate_url: buildGoUrl(h.shop_id, null, 'search_product', h.purchase_url ?? null),
+    variants_total: h.variants_total ?? h.variants.length,
+    variants: h.variants.map(v => ({
+      ean: v.ean,
+      ...(v.label && v.label.trim() ? { label: v.label.trim() } : {}),
+      ...(typeof v.price === 'number' ? { price: v.price, currency: 'EUR', availability: v.in_stock === false ? 'out_of_stock' : 'in_stock' } : {}),
+    })),
+  }));
+}
+
 // B-422: shared model-facing directive that keeps the B-412 variant label on the
 // product line. Observed 2026-09-14 in two client sessions: the model rewrote our
 // output and dropped the label (tool text carried "· Standard · Ø160mm", the answer
@@ -961,6 +1017,26 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
               // B-468 stage 1: declare-only. No runtime value sent yet (stage 2).
               disclosure: z.string().optional(),
             }),
+        // B-601 Part C (flag on only): one entry per product page with its variants; price is
+        // OPTIONAL (a variant without a known price has none). `ask_user` carries the directive.
+        ...(b601Enabled()
+          ? {
+              page_hits: z.array(z.object({
+                name: z.string(),
+                shop: z.string(),
+                affiliate_url: z.string().describe("Link to the product page. Show it to the user."),
+                variants_total: z.number(),
+                variants: z.array(z.object({
+                  ean: z.string(),
+                  label: z.string().optional(),
+                  price: z.number().optional(),
+                  currency: z.string().optional(),
+                  availability: z.string().optional(),
+                })),
+              })).optional(),
+              ask_user: z.string().optional(),
+            }
+          : {}),
       },
       annotations: toolAnnotations('Search Bike Products', renderProfile),
     },
@@ -979,7 +1055,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
         if (category) params.set('category', category);
         // Feed-only mode: ask the API to skip scraping shops so results fill correctly.
         if (feedOnly) params.set('feedOnly', 'true');
-        const data = await apiJson<{ results?: ProductSearchResult[]; total?: number; error?: string; degraded?: boolean; degraded_reason?: string }>(`/api/products/search?${params}`);
+        const data = await apiJson<{ results?: ProductSearchResult[]; total?: number; error?: string; degraded?: boolean; degraded_reason?: string; page_hits?: unknown }>(`/api/products/search?${params}`);
 
         // B-398: the API now answers 200 with `degraded: true` when the product index could
         // not be searched, instead of a 500 that makes the host abandon the tool. That makes
@@ -998,7 +1074,10 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
         const results = renderProfile === 'openai' ? filtered.slice(0, 8) : filtered;
         searchEvent.add({ result_count: results.length, result_eans: joinEans(results.map(p => p.ean), 10).value });
 
-        if (results.length === 0) {
+        // B-601: page hits (flag off ⇒ always []).
+        const pageHits = b601PageHits(data.page_hits, feedOnly);
+
+        if (results.length === 0 && pageHits.length === 0) {
           // Genuinely empty vs. could-not-look. Same shape, opposite meaning.
           return {
             ...mcpText(`${degraded ? DEGRADED_EMPTY_DE(q, country) : `No products found for "${q}" in ${country}.`}${footer(renderProfile)}`),
@@ -1026,6 +1105,41 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
             ` — **${formatEuro(p.price)}** ${stockIcon}${variantSegment(p)}${p.ean ? ` · EAN ${p.ean}` : ""}${priceAgeNote(p.price_as_of)}`,
           );
         });
+
+        if (pageHits.length > 0) {
+          const section = b601Section(pageHits, renderProfile);
+          const head = results.length > 0
+            ? `Found ${total} result(s):${degraded ? `\n\n${DEGRADED_PARTIAL_DE}` : ''}\n\n${lines.join("\n\n")}\n\n${PRESENT_LIST_DIRECTIVE}\n\n${linksDirective(renderProfile)}\n\n${VARIANT_LABEL_DIRECTIVE}\n\n`
+            : `Keine Treffer mit bekanntem Preis für "${q}" in ${country} — diese Produktseiten passen:${degraded ? `\n\n${DEGRADED_PARTIAL_DE}` : ''}\n\n`;
+          return {
+            ...mcpText(`## Product Search: "${q}" (${country})\n\n${head}${section}\n\n${B601_ASK_VARIANT_DIRECTIVE}${DISCLOSURE_DIRECTIVE}${footer(renderProfile)}`),
+            structuredContent: {
+              query: q,
+              results: results.map(p => ({
+                name: p.product_name,
+                ean: p.ean ?? "",
+                brand: p.brand ?? undefined,
+                price: p.price,
+                currency: "EUR",
+                shop: displayShopName(p.shop, p.shop_id),
+                availability: p.in_stock ? "in_stock" : "out_of_stock",
+                affiliate_url: buildGoUrl(p.shop_id, p.ean ?? null, 'search_product', p.purchase_url ?? p.product_url),
+              })),
+              total_results: total,
+              page_hits: b601Structured(pageHits),
+              ask_user: B601_ASK_VARIANT_DIRECTIVE,
+              ...(renderProfile === 'openai'
+                ? {
+                    next_steps: [
+                      { type: "pick_variant", tool: "get_best_price", hint: "Ask the user which listed variant they want, then price that variant's EAN", note: "genau eine EAN pro Aufruf" },
+                    ],
+                    disclosure: footer(renderProfile),
+                    tell_user: `${degraded ? DEGRADED_TELL_USER_PARTIAL : TELL_USER_SEARCH} ${B601_ASK_VARIANT_DIRECTIVE}`,
+                  }
+                : { disclosure: footer(renderProfile) }),
+            },
+          };
+        }
 
         return {
           ...mcpText(

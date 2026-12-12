@@ -21,6 +21,7 @@
     "test:b575": "node --import tsx --test test/b575-guarantee-output.test.ts",
     "test:b576": "node --import tsx --test test/b576-quantities.test.ts",
     "test:b581": "node --import tsx --test test/b581-session-analytics.test.ts",
+    "test:b601": "node --import tsx --test test/b601-page-hits.test.ts",
     "test:bc-live": "node --import tsx --test test/bc-live-wait.test.ts"
   },
   "dependencies": {
