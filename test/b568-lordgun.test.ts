@@ -13,7 +13,7 @@ import { join } from 'node:path';
 const ROOT = process.cwd();
 function snap(env: Record<string, string>, mod?: string): Record<string, string> {
   const base = { ...process.env } as Record<string, string>;
-  delete base.B568_LORDGUN_ENABLED; delete base.B568_LORDGUN_OPENAI_ENABLED;
+  delete base.B568_LORDGUN_ENABLED; delete base.B568_LORDGUN_OPENAI_ENABLED; delete base.B568_R2_ENABLED; delete base.B568_R2_OPENAI_ENABLED;
   const r = spawnSync('node', ['--import', 'tsx', 'test/b568-snapshot.ts', ...(mod ? [mod] : [])], { cwd: ROOT, env: { ...base, ...env }, encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   return JSON.parse(r.stdout);

@@ -287,6 +287,9 @@ function productEntry(
 // on /mcp/openai (separate switch: the ChatGPT app is in review). The main app has its own B568_* flags and is authoritative.
 const LORDGUN_OPENAI_ON = process.env.B568_LORDGUN_ENABLED === 'true' && process.env.B568_LORDGUN_OPENAI_ENABLED === 'true';
 const LORDGUN_ON = process.env.B568_LORDGUN_ENABLED === 'true';
+// B-568-r2: r2-bike.com (display "r2-bike.com", id 'r2-bike') — same two switches, own names, both default OFF; the main app has its own B568_R2_* flags.
+const R2_ON = process.env.B568_R2_ENABLED === 'true';
+const R2_OPENAI_ON = R2_ON && process.env.B568_R2_OPENAI_ENABLED === 'true';
 
 const INTERNAL_ID_TO_SLUG: Record<string, string> = {
   'boc24': 'boc24',
@@ -301,6 +304,7 @@ const INTERNAL_ID_TO_SLUG: Record<string, string> = {
   'bike-components': 'bike-components',
   'fahrradxxl': 'fahrrad-xxl',
   ...(LORDGUN_ON ? { 'lordgun': 'lordgun' } : {}),
+  ...(R2_ON ? { 'r2-bike': 'r2-bike' } : {}),
 };
 
 const DISPLAY_NAME_TO_SLUG: Record<string, string> = {
@@ -318,6 +322,7 @@ const DISPLAY_NAME_TO_SLUG: Record<string, string> = {
   'bike-components': 'bike-components',
   'fahrrad-xxl': 'fahrrad-xxl',
   ...(LORDGUN_ON ? { 'LordGun': 'lordgun' } : {}),
+  ...(R2_ON ? { 'r2-bike.com': 'r2-bike' } : {}),
 };
 
 // ── Shop roster ────────────────────────────────────────────────────────────────
@@ -344,8 +349,8 @@ const DISPLAY_NAME_TO_SLUG: Record<string, string> = {
 // the ChatGPT roster too. Only the 2 genuine, non-monetized scraping shops stay hidden there.
 // B-568: LordGun joins FEED_SHOPS (= the /mcp/openai roster) only with its OpenAI switch; otherwise (Claude only) it is listed with
 // the scraping shops, which the deny-sets below keep off /mcp/openai.
-const FEED_SHOPS = ['BOC24', 'Fahrrad24', 'Rose Bikes', 'fahrrad-teile.shop', 'Bike Mailorder', 'Maciag Offroad', 'HiBike', 'bike-components', 'fahrrad-xxl', ...(LORDGUN_OPENAI_ON ? ['LordGun'] : [])];
-const SCRAPING_SHOPS = ['BIKE24', 'Bike-Discount', ...(LORDGUN_ON && !LORDGUN_OPENAI_ON ? ['LordGun'] : [])];
+const FEED_SHOPS = ['BOC24', 'Fahrrad24', 'Rose Bikes', 'fahrrad-teile.shop', 'Bike Mailorder', 'Maciag Offroad', 'HiBike', 'bike-components', 'fahrrad-xxl', ...(LORDGUN_OPENAI_ON ? ['LordGun'] : []), ...(R2_OPENAI_ON ? ['r2-bike.com'] : [])];
+const SCRAPING_SHOPS = ['BIKE24', 'Bike-Discount', ...(LORDGUN_ON && !LORDGUN_OPENAI_ON ? ['LordGun'] : []), ...(R2_ON && !R2_OPENAI_ON ? ['r2-bike.com'] : [])];
 const ALL_SHOPS = [...FEED_SHOPS, ...SCRAPING_SHOPS];
 const SHOP_COUNT = ALL_SHOPS.length; // 11 — UNCHANGED by B-392 (7+4 became 9+2); update when shops.ts changes
 
@@ -359,12 +364,12 @@ const SHOP_COUNT = ALL_SHOPS.length; // 11 — UNCHANGED by B-392 (7+4 became 9+
 //   - shop_id (internal id)  → search_product, get_best_price, find_alternatives, resolve_product
 //   - display name (shipping_costs table key) → get_shop_info
 //   - free-text shop input    → get_shipping_breakdown
-const FEED_SHOP_IDS = new Set(['boc24', 'fahrrad24', 'rosebikes', 'fahrradteile', 'bmo', 'maciag', 'hibike', 'bike-components', 'fahrradxxl', ...(LORDGUN_OPENAI_ON ? ['lordgun'] : [])]);
-const SCRAPING_SHOP_IDS = new Set(['bike24', 'bike-discount', ...(LORDGUN_ON && !LORDGUN_OPENAI_ON ? ['lordgun'] : [])]);
+const FEED_SHOP_IDS = new Set(['boc24', 'fahrrad24', 'rosebikes', 'fahrradteile', 'bmo', 'maciag', 'hibike', 'bike-components', 'fahrradxxl', ...(LORDGUN_OPENAI_ON ? ['lordgun'] : []), ...(R2_OPENAI_ON ? ['r2-bike'] : [])]);
+const SCRAPING_SHOP_IDS = new Set(['bike24', 'bike-discount', ...(LORDGUN_ON && !LORDGUN_OPENAI_ON ? ['lordgun'] : []), ...(R2_ON && !R2_OPENAI_ON ? ['r2-bike'] : [])]);
 // Exact table-side display names of the openai-hidden shops, as stored in shipping_costs.
-const SCRAPING_DISPLAY_NAMES = new Set(['BIKE24', 'Bike-Discount', ...(LORDGUN_ON && !LORDGUN_OPENAI_ON ? ['LordGun'] : [])]);
+const SCRAPING_DISPLAY_NAMES = new Set(['BIKE24', 'Bike-Discount', ...(LORDGUN_ON && !LORDGUN_OPENAI_ON ? ['LordGun'] : []), ...(R2_ON && !R2_OPENAI_ON ? ['r2-bike.com'] : [])]);
 // Lower-cased free-text forms a user might pass to get_shipping_breakdown.
-const SCRAPING_SHOP_INPUTS = new Set(['bike24', 'bike-discount', ...(LORDGUN_ON && !LORDGUN_OPENAI_ON ? ['lordgun'] : [])]);
+const SCRAPING_SHOP_INPUTS = new Set(['bike24', 'bike-discount', ...(LORDGUN_ON && !LORDGUN_OPENAI_ON ? ['lordgun'] : []), ...(R2_ON && !R2_OPENAI_ON ? ['r2-bike', 'r2-bike.com'] : [])]);
 
 // B-392: feed-only query suffix for /api/products/{ean}. That route previously had no
 // feedOnly awareness, so a /mcp/openai get_best_price or find_alternatives_for_product call
