@@ -230,6 +230,9 @@ const SHOP_INFO_FAILED =
 // B-649: get_shipping_breakdown. An unknown shop (API 404) has its own text; everything else is a failed lookup.
 const SHIPPING_FAILED =
   `The shipping cost lookup could not be run. This does NOT mean that there is no shipping data for this shop. Try again in a moment.`;
+// B-651: resolve_product, an API error that is not a read failure (B-404 'bad_request' / 'no_identifier').
+const RESOLVE_UNREADABLE =
+  `Could not resolve product: this URL could not be read. Ask the user for the exact product name or EAN.`;
 const shippingUnknownShopText = (shop: string): string =>
   `No shipping data for the shop "${shop}". Check the shop name, or call get_shop_info for the shops with shipping data.`;
 
@@ -897,6 +900,51 @@ function mcpError(text: string) {
   return { content: [{ type: "text" as const, text }], isError: true as const };
 }
 
+/**
+ * B-651: the one fixed answer per tool for anything unexpected (thrown error, odd answer shape).
+ * The error itself goes to the log only, never to the user.
+ */
+function toolFailedResult(tool: string, profile: RenderProfile, args: { shop?: unknown }, err: unknown) {
+  console.error(`[MCP] ${tool} failed: ${err instanceof Error ? err.message : String(err)}`);
+  switch (tool) {
+    case 'search_product': return mcpError(`${searchFailedText(!!args.shop)}${footer(profile)}`);
+    case 'optimize_cart': return mcpError(`Could not optimize cart: ${OPTIMIZE_FAILED}${footer(profile)}`);
+    case 'get_shop_info': return mcpError(`${SHOP_INFO_FAILED}${footer(profile)}`);
+    case 'get_shipping_breakdown': return mcpError(`${SHIPPING_FAILED}${footer(profile)}`);
+    case 'resolve_product': return b404ReadFailedResult(profile);
+    case ALERT_TOOL_NAME: {
+      const o = networkFailureOutcome();
+      return { ...mcpError(o.message), structuredContent: o.structured };
+    }
+    default: return mcpError(`${PRICE_LOOKUP_FAILED}${footer(profile)}`); // get_best_price, find_alternatives_for_product
+  }
+}
+
+/**
+ * B-651: wraps every tool registered afterwards. Without it the SDK answers a thrown error, or a result
+ * that fails the tool's own outputSchema, with the raw JavaScript / zod text. Handlers are replaced,
+ * configs are passed through untouched (tools/list does not move). Argument validation stays with the SDK.
+ */
+function guardToolErrors(server: McpServer, profile: RenderProfile): void {
+  type Handler = (args: { shop?: unknown }, extra: unknown) => Promise<{ isError?: boolean; structuredContent?: unknown }>;
+  type Register = (name: string, config: { outputSchema?: z.ZodRawShape }, handler: Handler) => unknown;
+  const register = (server.registerTool as unknown as Register).bind(server);
+  const guarded: Register = (name, config, handler) =>
+    register(name, config, async (args, extra) => {
+      try {
+        const result = await handler(args, extra);
+        if (!result.isError && config.outputSchema) {
+          const parsed = await z.object(config.outputSchema).safeParseAsync(result.structuredContent);
+          if (!parsed.success) return toolFailedResult(name, profile, args, parsed.error);
+        }
+        return result;
+      } catch (err) {
+        return toolFailedResult(name, profile, args, err);
+      }
+    });
+  server.registerTool = guarded as unknown as McpServer['registerTool'];
+}
+
 // ── B-404: resolve_product failure reasons (unconditional since B-593; B404_STUB_REASONS_ENABLED is retired) ──
 // The main app's POST /api/products/resolve adds `reason` to every failure body (status codes
 // unchanged). The handler turns it into the right answer for the user:
@@ -1042,6 +1090,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
   // Feed-only mode (/mcp/openai) exposes 9 shops; default mode exposes all 11.
   const shopCount = feedOnly ? FEED_SHOPS.length : SHOP_COUNT;
   const server = new McpServer(SERVER_INFO, { instructions: buildServerInstructions() });
+  guardToolErrors(server, renderProfile);
 
   // ── Tool 1: search_product ─────────────────────────────────────────────────
   server.registerTool(
@@ -1264,7 +1313,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
           },
         };
       } catch (err) {
-        return mcpError(`Request failed: ${err instanceof Error ? err.message : String(err)}`);
+        return toolFailedResult('search_product', renderProfile, { shop }, err);
       }
     }
   );
@@ -1468,8 +1517,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
           },
         };
       } catch (err) {
-        if (err instanceof ApiFailure) return mcpError(`${PRICE_LOOKUP_FAILED}${footer(renderProfile)}`);
-        return mcpError(`Request failed: ${err instanceof Error ? err.message : String(err)}`);
+        return toolFailedResult('get_best_price', renderProfile, {}, err);
       }
     }
   );
@@ -1879,7 +1927,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
           structuredContent,
         };
       } catch (err) {
-        return mcpError(`Request failed: ${err instanceof Error ? err.message : String(err)}`);
+        return toolFailedResult('optimize_cart', renderProfile, {}, err);
       }
     }
   );
@@ -1993,8 +2041,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
           },
         };
       } catch (err) {
-        if (err instanceof ApiFailure) return mcpError(`${SHOP_INFO_FAILED}${footer(renderProfile)}`);
-        return mcpError(`Request failed: ${err instanceof Error ? err.message : String(err)}`);
+        return toolFailedResult('get_shop_info', renderProfile, {}, err);
       }
     }
   );
@@ -2031,7 +2078,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
       console.info(`[MCP] get_shipping_breakdown: shop="${shop}" country=${country} cart=€${cart_value}`);
       // Feed-only mode: refuse the 2 scraping shops (BIKE24, Bike-Discount) as if unsupported.
       if (feedOnly && SCRAPING_SHOP_INPUTS.has(shop.trim().toLowerCase())) {
-        return mcpError(`No shipping data found for shop "${shop}". It is not a supported shop.${footer(renderProfile)}`);
+        return mcpError(`The shop "${shop}" is not compared in this app.${footer(renderProfile)}`);
       }
       try {
         const params = new URLSearchParams({ shop, country, cart_value: String(cart_value) });
@@ -2080,8 +2127,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
         };
       } catch (err) {
         // B-649: transport errors, non-JSON and anything unexpected — the error text stays in the log.
-        console.error(`[MCP] get_shipping_breakdown failed: ${err instanceof Error ? err.message : String(err)}`);
-        return mcpError(`${SHIPPING_FAILED}${footer(renderProfile)}`);
+        return toolFailedResult('get_shipping_breakdown', renderProfile, {}, err);
       }
     }
   );
@@ -2234,8 +2280,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
           },
         };
       } catch (err) {
-        if (err instanceof ApiFailure) return mcpError(`${PRICE_LOOKUP_FAILED}${footer(renderProfile)}`);
-        return mcpError(`Request failed: ${err instanceof Error ? err.message : String(err)}`);
+        return toolFailedResult('find_alternatives_for_product', renderProfile, {}, err);
       }
     }
   );
@@ -2332,8 +2377,10 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
         const mapped = b404ResolveFailureResult(renderProfile, apiOk, data);
         if (mapped) return mapped;
 
+        // B-651: what is left here (bad_request, no_identifier) gets a fixed text; the API's own stays in the log (B-133).
         if (data.error) {
-          return mcpError(`Could not resolve product: ${data.error}${footer(renderProfile)}`);
+          console.warn(`[MCP] resolve_product: API error — ${data.error}`);
+          return mcpError(`${RESOLVE_UNREADABLE}${footer(renderProfile)}`);
         }
 
         // B-259: multi-variant family with LABELED sibling options — render a German text
@@ -2452,7 +2499,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
 
         // Defensive: never surface a scraping shop even if the API resolved one.
         if (feedOnly && data.shop_id && SCRAPING_SHOP_IDS.has(data.shop_id)) {
-          return mcpError(`Could not resolve product: this URL is not from a supported shop.${footer(renderProfile)}`);
+          return mcpError(`Could not resolve product: this shop is not compared in this app.${footer(renderProfile)}`);
         }
 
         if (data.ean) resolveEvent.add({ result_ean: joinEans([data.ean], 1).value });
@@ -2495,7 +2542,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
         };
       } catch (err) {
         // B-404: abort / network / non-JSON is a real read failure → directive + T2.
-        return b404ReadFailedResult(renderProfile);
+        return toolFailedResult('resolve_product', renderProfile, {}, err);
       }
     }
   );

@@ -105,9 +105,9 @@ const FIXTURES: Array<{ name: string; mock: Mock; on: Expect; off: (footer: stri
   { name: 'unknown future reason (502)', mock: { kind: 'json', status: 502, body: body('Something new.', 'brand_new_reason') }, on: { kind: 'error' },
     off: f => `Could not resolve product: Something new.${f}` },
   { name: 'bad_request (400) unchanged', mock: { kind: 'json', status: 400, body: body('Invalid country. Use DE or AT.', 'bad_request') }, on: { kind: 'unchanged' },
-    off: f => `Could not resolve product: Invalid country. Use DE or AT.${f}` },
+    off: f => `Could not resolve product: this URL could not be read. Ask the user for the exact product name or EAN.${f}` },
   { name: 'no_identifier (404) unchanged', mock: { kind: 'json', status: 404, body: body('Could not extract a product identifier from this URL.', 'no_identifier') }, on: { kind: 'unchanged' },
-    off: f => `Could not resolve product: Could not extract a product identifier from this URL.${f}` },
+    off: f => `Could not resolve product: this URL could not be read. Ask the user for the exact product name or EAN.${f}` },
   { name: 'S3 network/abort throw', mock: { kind: 'throw', error: new Error('This operation was aborted') }, on: { kind: 'error' },
     off: f => `Request failed: This operation was aborted` },
   { name: 'S3 non-JSON response', mock: { kind: 'html', status: 502 }, on: { kind: 'error' },
@@ -145,7 +145,7 @@ for (const p of PROFILES) {
         assert.equal(/support/i.test(JSON.stringify(r)), false, 'output must never contain "support"');
       } else {
         assert.equal(r.isError, true);
-        assert.equal(text, fx.off(p.footer), 'unchanged = today\'s text');
+        assert.equal(text, fx.off(p.footer), 'B-651: fixed text, no API text');
         assert.equal(r.structuredContent, undefined);
       }
     });
