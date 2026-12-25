@@ -360,6 +360,7 @@ const INTERNAL_ID_TO_SLUG: Record<string, string> = {
   'bike-components': 'bike-components',
   'fahrradxxl': 'fahrrad-xxl',
   'gigasport': 'gigasport',   // B-635
+  'gigasportat': 'gigasport', // B-635 phase 2: the Austrian feed row of the same shop (link gets &c=AT in buildGoUrl)
   'reifen': 'reifen-com',      // B-635
   ...(LORDGUN_ON ? { 'lordgun': 'lordgun' } : {}),
   ...(R2_ON ? { 'r2-bike': 'r2-bike' } : {}),
@@ -380,6 +381,7 @@ const DISPLAY_NAME_TO_SLUG: Record<string, string> = {
   'bike-components': 'bike-components',
   'fahrrad-xxl': 'fahrrad-xxl',
   'Gigasport': 'gigasport',    // B-635
+  'Gigasport AT': 'gigasport', // B-635 phase 2 (display name of the AT offer; the link key is goShopKey)
   'reifen.com': 'reifen-com',  // B-635
   ...(LORDGUN_ON ? { 'LordGun': 'lordgun' } : {}),
   ...(R2_ON ? { 'r2-bike.com': 'r2-bike' } : {}),
@@ -424,7 +426,7 @@ const SHOP_COUNT = ALL_SHOPS.length; // 13 — B-635 added Gigasport + reifen.co
 //   - shop_id (internal id)  → search_product, get_best_price, find_alternatives, resolve_product
 //   - display name (shipping_costs table key) → get_shop_info
 //   - free-text shop input    → get_shipping_breakdown
-const FEED_SHOP_IDS = new Set(['boc24', 'fahrrad24', 'rosebikes', 'fahrradteile', 'bmo', 'maciag', 'hibike', 'bike-components', 'fahrradxxl', 'gigasport', 'reifen', ...(LORDGUN_OPENAI_ON ? ['lordgun'] : []), ...(R2_OPENAI_ON ? ['r2-bike'] : [])]);
+const FEED_SHOP_IDS = new Set(['boc24', 'fahrrad24', 'rosebikes', 'fahrradteile', 'bmo', 'maciag', 'hibike', 'bike-components', 'fahrradxxl', 'gigasport', 'gigasportat', 'reifen', ...(LORDGUN_OPENAI_ON ? ['lordgun'] : []), ...(R2_OPENAI_ON ? ['r2-bike'] : [])]);
 const SCRAPING_SHOP_IDS = new Set(['bike24', 'bike-discount', ...(LORDGUN_ON && !LORDGUN_OPENAI_ON ? ['lordgun'] : []), ...(R2_ON && !R2_OPENAI_ON ? ['r2-bike'] : [])]);
 // Exact table-side display names of the openai-hidden shops, as stored in shipping_costs.
 const SCRAPING_DISPLAY_NAMES = new Set(['BIKE24', 'Bike-Discount', ...(LORDGUN_ON && !LORDGUN_OPENAI_ON ? ['LordGun'] : []), ...(R2_ON && !R2_OPENAI_ON ? ['r2-bike.com'] : [])]);
@@ -555,6 +557,11 @@ function guaranteeStructured(g: GuaranteeAppliedApi, totalCost: number, shipping
   };
 }
 
+/** B-635 phase 2: link key for an order/offer keyed by DISPLAY NAME — the Austrian Gigasport offer keeps its own id so buildGoUrl adds c=AT. */
+function goShopKey(displayName: string): string | null {
+  return displayName === 'Gigasport AT' ? 'gigasportat' : (DISPLAY_NAME_TO_SLUG[displayName] ?? null);
+}
+
 // B-581: the /go/ links carry the anonymous session id (`s`) and, for internal test traffic only,
 // `i=1`, so "Go Click … MCP" joins the session. Both are '' when the feature has nothing to add
 // (no salt configured, no token) — the link is then byte-identical to before.
@@ -562,7 +569,9 @@ function buildGoUrl(shopId: string | null, ean: string | null, toolName: string,
   const extra = goLinkSessionParams();
   if (shopId && ean && /^\d{8,14}$/.test(ean)) {
     const slug = INTERNAL_ID_TO_SLUG[shopId] ?? shopId;
-    return `${GO_LINK_HOST}/go/${slug}/${ean}?src=mcp&loc=${toolName}${extra}`;
+    // B-635 phase 2: the Austrian Gigasport row → /go/ must read the AT feed row and the gigasport.at storefront (same `c=AT` the website adds)
+    const country = shopId === 'gigasportat' ? '&c=AT' : '';
+    return `${GO_LINK_HOST}/go/${slug}/${ean}?src=mcp&loc=${toolName}${extra}${country}`;
   }
   if (readyLink && isTrustedGoLink(readyLink)) {
     // Plain string append (not URLSearchParams) so the main app's own encoding is never rewritten.
@@ -1592,6 +1601,11 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
           md += `⚠️  Note: Prices for some shops weren't available yet for EAN(s): ${eans_to_refresh.join(", ")}. For the most accurate result, call get_best_price for these EANs first, then call optimize_cart again: ${eans_to_refresh.join(", ")}\n\n`;
         }
 
+        if (result.minimumOrderNotMet && result.minimumOrderNotMet.length > 0) {
+          // B-635 phase 2: same facts as the website notice (OptimizedCartResult) — nothing is recommended as orderable
+          md += `⚠️ **Mindestbestellwert nicht erreicht** — ${result.minimumOrderNotMet.map(v => `${displayShopName(v.shopName)} liefert erst ab ${formatEuro(v.minimum)} Warenwert (im Warenkorb: ${formatEuro(v.subtotal)}, es fehlen noch ${formatEuro(v.shortfall)})`).join('; ')}. Lege weitere Artikel dieses Shops dazu, sonst ist diese Bestellung nicht möglich. Die folgende Aufteilung ist die günstigste Kombination, aber noch nicht bestellbar.\n\n`;
+        }
+
         md += `### Optimale Shop-Aufteilung\n`;
         if (gApplied?.display.recommendation) md += `${gApplied.display.recommendation}\n`;
         for (const order of result.orders) {
@@ -1600,7 +1614,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
             ? `\n**${displayShopName(order.shopName)}** — ${guaranteeOrderLine(order, gHere)}\n`
             : `\n**${displayShopName(order.shopName)}** — Artikel ${formatEuro(order.subtotal)} + Versand ${formatEuro(order.shippingCost)} = ${formatEuro(order.total)}\n`;
           for (const item of order.products) {
-            const itemLink = buildGoUrl(DISPLAY_NAME_TO_SLUG[order.shopName] ?? null, item.ean ?? null, 'optimize_cart', item.url);
+            const itemLink = buildGoUrl(goShopKey(order.shopName), item.ean ?? null, 'optimize_cart', item.url);
             const q = rowQuantity(data.quantities, order.products, item.ean);
             md += productEntry(
               renderProfile,
@@ -1657,7 +1671,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
           md += gBox && gBox.display.boxText
             ? `\n💡 Lieber alles aus einem Shop? ${gBox.display.boxText}\n`
             : `\n💡 Lieber alles aus einem Shop? ${displayShopName(sso.shop)} – ${formatEuro(sso.grandTotal)} (${singleShopNur(deltaPercent)}+${formatEuro(deltaEuro)} / ca. +${formatPercent(deltaPercent)} ggü. Optimum, dafür ein Paket)\n`;
-          const ssoSlug = DISPLAY_NAME_TO_SLUG[sso.shop] ?? null;
+          const ssoSlug = goShopKey(sso.shop);
           for (const item of sso.items ?? []) {
             const itemLink = buildGoUrl(ssoSlug, item.ean ?? null, 'single_shop_item', item.url);
             const q = rowQuantity(data.quantities, sso.items ?? [], item.ean);
@@ -1676,7 +1690,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
         md += `\n**🛒 Direkt bestellen — klick auf die Links und leg die Produkte in den Warenkorb:**\n`;
         for (const order of result.orders) {
           for (const item of order.products) {
-            const itemLink = buildGoUrl(DISPLAY_NAME_TO_SLUG[order.shopName] ?? null, item.ean ?? null, 'optimize_cart', item.url);
+            const itemLink = buildGoUrl(goShopKey(order.shopName), item.ean ?? null, 'optimize_cart', item.url);
             md += productEntry(
               renderProfile,
               `- `,
@@ -1701,7 +1715,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
             name: `${qtyPrefix(rowQuantity(data.quantities, order.products, item.ean))}${item.productName}`,
             ean: item.ean,
             price: item.price,
-            affiliate_url: buildGoUrl(DISPLAY_NAME_TO_SLUG[order.shopName] ?? null, item.ean ?? null, 'optimize_cart', item.url),
+            affiliate_url: buildGoUrl(goShopKey(order.shopName), item.ean ?? null, 'optimize_cart', item.url),
           })),
         }));
 
@@ -1717,7 +1731,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
               const deltaPercent = Math.round((sso.grandTotal - result.totalCost) / result.totalCost * 100);
               // B-175: pre-format the absolute € delta so the model never has to subtract.
               const deltaEuro = sso.grandTotal - result.totalCost;
-              const ssoSlug = DISPLAY_NAME_TO_SLUG[sso.shop] ?? null;
+              const ssoSlug = goShopKey(sso.shop);
               return {
                 shop: displayShopName(sso.shop),
                 total,
@@ -3000,6 +3014,8 @@ interface OptimizationResult {
   savings: number | null;
   savingsPercent: number | null;
   baselineType?: 'cheapest_per_item' | 'source_shops';
+  // B-635 phase 2: present only when no cart meeting every shop's minimum order value exists (the optimizer's honest not-orderable result)
+  minimumOrderNotMet?: { shopName: string; minimum: number; subtotal: number; shortfall: number }[];
   // Cheapest single AFFILIATE shop carrying all items (B-164a). Gated server-side to a
   // multi-shop optimum + cheapest affiliate shop (no price cap), else null — render dumb.
   // items[] (B-150b4 + B-164a ean) drives the per-item /go/ links in the content block.
