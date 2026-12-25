@@ -220,6 +220,14 @@ const searchFailedText = (shopGiven: boolean): string =>
   `The search could not be run. This does NOT mean the product does not exist or is unavailable — do not tell the user it was not found.` +
   (shopGiven ? ` The "shop" filter may not be accepted: call search_product again without "shop".` : ` Try again in a moment.`);
 
+// B-641: the same rule for the other lookups — a failed API call is never an empty result.
+const PRICE_LOOKUP_FAILED =
+  `The price lookup could not be run. This does NOT mean the product does not exist or is unavailable — do not tell the user it was not found. Try again in a moment.`;
+const OPTIMIZE_FAILED =
+  `The cart calculation could not be run. This does NOT mean the products do not exist or are unavailable — do not tell the user they were not found. Try again in a moment.`;
+const SHOP_INFO_FAILED =
+  `The shop overview could not be loaded. This does NOT mean that no shops are supported. Try again in a moment.`;
+
 // Round a monetary number to 2 decimals. Used ONLY for the openai-profile
 // structuredContent (fixes float artifacts like 97.30000000000001). The claude
 // path keeps the raw upstream numbers untouched.
@@ -911,6 +919,19 @@ async function apiJsonWithOk<T>(path: string, options?: RequestInit, timeoutMs =
   return { ok: res.ok, data: (await res.json()) as T };
 }
 
+/** B-641: thrown for a non-2xx answer or a body with `error`. Carries no API text (B-133). */
+class ApiFailure extends Error {}
+
+/** B-641: apiJson that refuses to hand a failed answer on as data. Inside b519FetchWithRefresh a failing re-fetch keeps the previous result. */
+async function apiJsonChecked<T extends { error?: string }>(path: string): Promise<T> {
+  const { ok, data } = await apiJsonWithOk<T>(path);
+  if (!ok || data.error) {
+    console.warn(`[MCP] API error from ${path.split('?')[0]}${data.error ? ` — ${data.error}` : ''}`);
+    throw new ApiFailure('API error');
+  }
+  return data;
+}
+
 /** ERROR result (isError:true) for a real read failure: directive + T2, no structuredContent. */
 function b404ReadFailedResult(profile: RenderProfile) {
   return mcpError(`${B404_DIRECTIVE}\n\n${B404_T2}${footer(profile)}`);
@@ -1297,7 +1318,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
       console.info(`[MCP] get_best_price: ean=${ean} country=${country}`);
       try {
         // B-519 part 2: flag OFF ⇒ a single fetch, exactly as before.
-        const gbpFetch = () => apiJson<{ ean?: string; results?: EanResult[]; total?: number; cheapest?: EanResult | null; error?: string; scraping_pending?: boolean; pending_shops?: string[]; retry_after_seconds?: number; shop_states?: B529StateEntry[]; not_found_shops?: string[] }>(`/api/products/${ean}?country=${country}${feedOnlyParam(feedOnly)}&guarantee=1`);
+        const gbpFetch = () => apiJsonChecked<{ ean?: string; results?: EanResult[]; total?: number; cheapest?: EanResult | null; error?: string; scraping_pending?: boolean; pending_shops?: string[]; retry_after_seconds?: number; shop_states?: B529StateEntry[]; not_found_shops?: string[] }>(`/api/products/${ean}?country=${country}${feedOnlyParam(feedOnly)}&guarantee=1`);
         const data = await b519FetchWithRefresh({
           tool: "get_best_price", profile: renderProfile, ean,
           fetchOnce: gbpFetch,
@@ -1442,6 +1463,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
           },
         };
       } catch (err) {
+        if (err instanceof ApiFailure) return mcpError(`${PRICE_LOOKUP_FAILED}${footer(renderProfile)}`);
         return mcpError(`Request failed: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
@@ -1605,12 +1627,9 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
               footer(renderProfile)
             );
           }
-          let msg = `Could not optimize cart: ${data.error ?? "No shops found for any of the provided EANs."}`;
-          if (data.eans_skipped?.length) {
-            msg += `\n\nSkipped EANs (no shops found): ${data.eans_skipped.join(", ")}`;
-            msg += `\n\n💡 These EANs may not be carried by any supported shop.`;
-          }
-          return mcpError(msg + footer(renderProfile));
+          // B-641: everything left is a failed call (400 / 429 / 500), not an answer about the products.
+          console.warn(`[MCP] optimize_cart: API error${data.error ? ` — ${data.error}` : ''}`);
+          return mcpError(`Could not optimize cart: ${OPTIMIZE_FAILED}${footer(renderProfile)}`);
         }
 
         const { result } = data;
@@ -1906,7 +1925,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
       trackMcpEvent("MCP Shop Info", {});
       console.info(`[MCP] get_shop_info country=${country ?? "all"}`);
       try {
-        const data = await apiJson<{ shops?: Record<string, Record<string, ShippingCountryInfo>>; error?: string }>("/api/shops/shipping");
+        const data = await apiJsonChecked<{ shops?: Record<string, Record<string, ShippingCountryInfo>>; error?: string }>("/api/shops/shipping");
 
         const shops = data.shops ?? {};
         // Feed-only mode: drop the 2 scraping shops (BIKE24, Bike-Discount) by their exact
@@ -1969,6 +1988,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
           },
         };
       } catch (err) {
+        if (err instanceof ApiFailure) return mcpError(`${SHOP_INFO_FAILED}${footer(renderProfile)}`);
         return mcpError(`Request failed: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
@@ -2088,7 +2108,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
       console.info(`[MCP] find_alternatives_for_product: ean=${ean} country=${country}`);
       try {
         // B-519 part 2: flag OFF ⇒ a single fetch, exactly as before.
-        const altFetch = () => apiJson<{ ean?: string; results?: EanResult[]; total?: number; cheapest?: EanResult | null; error?: string; shop_states?: B529StateEntry[]; not_found_shops?: string[]; pending_shops?: string[]; retry_after_seconds?: number }>(`/api/products/${ean}?country=${country}${feedOnlyParam(feedOnly)}`);
+        const altFetch = () => apiJsonChecked<{ ean?: string; results?: EanResult[]; total?: number; cheapest?: EanResult | null; error?: string; shop_states?: B529StateEntry[]; not_found_shops?: string[]; pending_shops?: string[]; retry_after_seconds?: number }>(`/api/products/${ean}?country=${country}${feedOnlyParam(feedOnly)}`);
         const data = await b519FetchWithRefresh({
           tool: "find_alternatives_for_product", profile: renderProfile, ean,
           fetchOnce: altFetch,
@@ -2197,6 +2217,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
           },
         };
       } catch (err) {
+        if (err instanceof ApiFailure) return mcpError(`${PRICE_LOOKUP_FAILED}${footer(renderProfile)}`);
         return mcpError(`Request failed: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
