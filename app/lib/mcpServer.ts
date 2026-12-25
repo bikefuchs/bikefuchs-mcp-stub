@@ -227,6 +227,11 @@ const OPTIMIZE_FAILED =
   `The cart calculation could not be run. This does NOT mean the products do not exist or are unavailable — do not tell the user they were not found. Try again in a moment.`;
 const SHOP_INFO_FAILED =
   `The shop overview could not be loaded. This does NOT mean that no shops are supported. Try again in a moment.`;
+// B-649: get_shipping_breakdown. An unknown shop (API 404) has its own text; everything else is a failed lookup.
+const SHIPPING_FAILED =
+  `The shipping cost lookup could not be run. This does NOT mean that there is no shipping data for this shop. Try again in a moment.`;
+const shippingUnknownShopText = (shop: string): string =>
+  `No shipping data for the shop "${shop}". Check the shop name, or call get_shop_info for the shops with shipping data.`;
 
 // Round a monetary number to 2 decimals. Used ONLY for the openai-profile
 // structuredContent (fixes float artifacts like 97.30000000000001). The claude
@@ -908,7 +913,7 @@ const B404_DIRECTIVE =
  * Same as apiJson, but also reports res.ok (apiJson drops it). Identical fetch + non-JSON
  * guard, so resolve_product's request and its S3 error text are unchanged.
  */
-async function apiJsonWithOk<T>(path: string, options?: RequestInit, timeoutMs = FETCH_TIMEOUT_MS): Promise<{ ok: boolean; data: T }> {
+async function apiJsonWithOk<T>(path: string, options?: RequestInit, timeoutMs = FETCH_TIMEOUT_MS): Promise<{ ok: boolean; status: number; data: T }> {
   const res = await apiFetch(path, options, timeoutMs);
   const contentType = res.headers.get("content-type") ?? "";
   if (!contentType.includes("application/json")) {
@@ -916,7 +921,7 @@ async function apiJsonWithOk<T>(path: string, options?: RequestInit, timeoutMs =
     console.error(`[MCP] Non-JSON response from ${path}: ${contentType} — ${body.substring(0, 200)}`);
     throw new Error(`API returned unexpected content (${contentType || "unknown"}). The bikefuchs.com API may be temporarily unavailable.`);
   }
-  return { ok: res.ok, data: (await res.json()) as T };
+  return { ok: res.ok, status: res.status, data: (await res.json()) as T };
 }
 
 /** B-641: thrown for a non-2xx answer or a body with `error`. Carries no API text (B-133). */
@@ -2030,7 +2035,17 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
       }
       try {
         const params = new URLSearchParams({ shop, country, cart_value: String(cart_value) });
-        const data = await apiJson<ShippingResult>(`/api/shops/shipping?${params}`);
+        const { ok, status, data } = await apiJsonWithOk<ShippingResult | null>(`/api/shops/shipping?${params}`);
+        if (status === 404) {
+          console.warn(`[MCP] get_shipping_breakdown: no shipping data (404) for shop="${shop}"`);
+          return mcpError(`${shippingUnknownShopText(shop)}${footer(renderProfile)}`);
+        }
+        // Never render a failed or incomplete answer: it would crash below or print nonsense.
+        if (!ok || !data || data.error || !Array.isArray(data.tiers) || typeof data.shop !== 'string'
+          || typeof data.cart_value !== 'number' || typeof data.shipping_cost !== 'number') {
+          console.warn(`[MCP] get_shipping_breakdown: unusable API answer (${status})${data?.error ? ` — ${data.error}` : ''}`);
+          return mcpError(`${SHIPPING_FAILED}${footer(renderProfile)}`);
+        }
 
         const total = data.cart_value + data.shipping_cost;
         let md = `## Shipping: ${displayShopName(data.shop)} (${country})\n\n`;
@@ -2064,7 +2079,9 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
           },
         };
       } catch (err) {
-        return mcpError(`Request failed: ${err instanceof Error ? err.message : String(err)}`);
+        // B-649: transport errors, non-JSON and anything unexpected — the error text stays in the log.
+        console.error(`[MCP] get_shipping_breakdown failed: ${err instanceof Error ? err.message : String(err)}`);
+        return mcpError(`${SHIPPING_FAILED}${footer(renderProfile)}`);
       }
     }
   );
