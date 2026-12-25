@@ -14,7 +14,7 @@ const DISPLAY_BY_SHOP_ID: Record<string, string> = {
   'hibike': 'HiBike',
   'bike-components': 'bike-components',
   'gigasport': 'Gigasport',   // B-635
-  'gigasportat': 'Gigasport AT', // B-635 phase 2 (website display name of the AT feed row)
+  'gigasportat': 'Gigasport', // B-639: the AT feed row is shown as plain "Gigasport"
   'reifen': 'reifen.com',     // B-635
 };
 
@@ -28,8 +28,8 @@ const DISPLAY_BY_ALIAS: Record<string, string> = {
   'hibike': 'HiBike',
   'bike-components': 'bike-components',
   'gigasport': 'Gigasport',   // B-635
-  'gigasport at': 'Gigasport AT', // B-635 phase 2
-  'gigasportat': 'Gigasport AT',  // B-635 phase 2
+  'gigasport at': 'Gigasport', // B-639
+  'gigasportat': 'Gigasport',     // B-639
   'reifen.com': 'reifen.com', // B-635
   'reifen': 'reifen.com',     // B-635
 };

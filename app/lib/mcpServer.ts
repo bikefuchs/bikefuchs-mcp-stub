@@ -215,6 +215,11 @@ const DEGRADED_TELL_USER =
 const DEGRADED_TELL_USER_PARTIAL =
   "Part of the product database could not be searched, so this list is incomplete and cheaper offers may be missing. Present the products shown with their price, shop and bikefuchs.com/go/ link, but tell the user the list is incomplete and do not present the cheapest row as the confirmed best price. Respond in the user's language. End with the `disclosure` text.";
 
+// B-638: the search API answered with an error. Built here, never from the API's error text (B-133).
+const searchFailedText = (shopGiven: boolean): string =>
+  `The search could not be run. This does NOT mean the product does not exist or is unavailable — do not tell the user it was not found.` +
+  (shopGiven ? ` The "shop" filter may not be accepted: call search_product again without "shop".` : ` Try again in a moment.`);
+
 // Round a monetary number to 2 decimals. Used ONLY for the openai-profile
 // structuredContent (fixes float artifacts like 97.30000000000001). The claude
 // path keeps the raw upstream numbers untouched.
@@ -381,7 +386,7 @@ const DISPLAY_NAME_TO_SLUG: Record<string, string> = {
   'bike-components': 'bike-components',
   'fahrrad-xxl': 'fahrrad-xxl',
   'Gigasport': 'gigasport',    // B-635
-  'Gigasport AT': 'gigasport', // B-635 phase 2 (display name of the AT offer; the link key is goShopKey)
+  'Gigasport AT': 'gigasport', // B-635 phase 2 (old AT display name; the link key is goShopKey)
   'reifen.com': 'reifen-com',  // B-635
   ...(LORDGUN_ON ? { 'LordGun': 'lordgun' } : {}),
   ...(R2_ON ? { 'r2-bike.com': 'r2-bike' } : {}),
@@ -558,8 +563,11 @@ function guaranteeStructured(g: GuaranteeAppliedApi, totalCost: number, shipping
 }
 
 /** B-635 phase 2: link key for an order/offer keyed by DISPLAY NAME — the Austrian Gigasport offer keeps its own id so buildGoUrl adds c=AT. */
-function goShopKey(displayName: string): string | null {
-  return displayName === 'Gigasport AT' ? 'gigasportat' : (DISPLAY_NAME_TO_SLUG[displayName] ?? null);
+// B-639: both Gigasport storefronts are shown as "Gigasport", so the request country says which one is meant.
+// The old AT display name is still accepted (deploy order: stub first, main app second).
+export function goShopKey(displayName: string, country: string): string | null {
+  if (displayName === 'Gigasport AT' || (country === 'AT' && displayName === 'Gigasport')) return 'gigasportat';
+  return DISPLAY_NAME_TO_SLUG[displayName] ?? null;
 }
 
 // B-581: the /go/ links carry the anonymous session id (`s`) and, for internal test traffic only,
@@ -1098,7 +1106,14 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
         if (category) params.set('category', category);
         // Feed-only mode: ask the API to skip scraping shops so results fill correctly.
         if (feedOnly) params.set('feedOnly', 'true');
-        const data = await apiJson<{ results?: ProductSearchResult[]; total?: number; error?: string; degraded?: boolean; degraded_reason?: string; page_hits?: unknown }>(`/api/products/search?${params}`);
+        const { ok: apiOk, data } = await apiJsonWithOk<{ results?: ProductSearchResult[]; total?: number; error?: string; degraded?: boolean; degraded_reason?: string; page_hits?: unknown }>(`/api/products/search?${params}`);
+
+        // B-638: an API error (400 / 429 / 500) carries no `results` and must never read as "No products found".
+        // The API's own error text is not passed through (B-133).
+        if (!apiOk || data.error) {
+          console.warn(`[MCP] search_product: API error${data.error ? ` — ${data.error}` : ''}`);
+          return mcpError(`${searchFailedText(!!shop)}${footer(renderProfile)}`);
+        }
 
         // B-398: the API now answers 200 with `degraded: true` when the product index could
         // not be searched, instead of a 500 that makes the host abandon the tool. That makes
@@ -1631,7 +1646,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
             ? `\n**${displayShopName(order.shopName)}** — ${guaranteeOrderLine(order, gHere)}\n`
             : `\n**${displayShopName(order.shopName)}** — Artikel ${formatEuro(order.subtotal)} + Versand ${formatEuro(order.shippingCost)} = ${formatEuro(order.total)}\n`;
           for (const item of order.products) {
-            const itemLink = buildGoUrl(goShopKey(order.shopName), item.ean ?? null, 'optimize_cart', item.url);
+            const itemLink = buildGoUrl(goShopKey(order.shopName, country), item.ean ?? null, 'optimize_cart', item.url);
             const q = rowQuantity(data.quantities, order.products, item.ean);
             md += productEntry(
               renderProfile,
@@ -1688,7 +1703,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
           md += gBox && gBox.display.boxText
             ? `\n💡 Lieber alles aus einem Shop? ${gBox.display.boxText}\n`
             : `\n💡 Lieber alles aus einem Shop? ${displayShopName(sso.shop)} – ${formatEuro(sso.grandTotal)} (${singleShopNur(deltaPercent)}+${formatEuro(deltaEuro)} / ca. +${formatPercent(deltaPercent)} ggü. Optimum, dafür ein Paket)\n`;
-          const ssoSlug = goShopKey(sso.shop);
+          const ssoSlug = goShopKey(sso.shop, country);
           for (const item of sso.items ?? []) {
             const itemLink = buildGoUrl(ssoSlug, item.ean ?? null, 'single_shop_item', item.url);
             const q = rowQuantity(data.quantities, sso.items ?? [], item.ean);
@@ -1707,7 +1722,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
         md += `\n**🛒 Direkt bestellen — klick auf die Links und leg die Produkte in den Warenkorb:**\n`;
         for (const order of result.orders) {
           for (const item of order.products) {
-            const itemLink = buildGoUrl(goShopKey(order.shopName), item.ean ?? null, 'optimize_cart', item.url);
+            const itemLink = buildGoUrl(goShopKey(order.shopName, country), item.ean ?? null, 'optimize_cart', item.url);
             md += productEntry(
               renderProfile,
               `- `,
@@ -1732,7 +1747,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
             name: `${qtyPrefix(rowQuantity(data.quantities, order.products, item.ean))}${item.productName}`,
             ean: item.ean,
             price: item.price,
-            affiliate_url: buildGoUrl(goShopKey(order.shopName), item.ean ?? null, 'optimize_cart', item.url),
+            affiliate_url: buildGoUrl(goShopKey(order.shopName, country), item.ean ?? null, 'optimize_cart', item.url),
           })),
         }));
 
@@ -1748,7 +1763,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
               const deltaPercent = Math.round((sso.grandTotal - result.totalCost) / result.totalCost * 100);
               // B-175: pre-format the absolute € delta so the model never has to subtract.
               const deltaEuro = sso.grandTotal - result.totalCost;
-              const ssoSlug = goShopKey(sso.shop);
+              const ssoSlug = goShopKey(sso.shop, country);
               return {
                 shop: displayShopName(sso.shop),
                 total,

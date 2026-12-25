@@ -27,6 +27,7 @@
     "test:b568-r2": "node --import tsx --test test/b568-r2.test.ts",
     "test:b568": "node --import tsx --test test/b568-lordgun.test.ts",
     "test:b601": "node --import tsx --test test/b601-page-hits.test.ts",
+    "test:b638": "node --import tsx --test test/b638-search-error.test.ts",
     "test:bc-live": "node --import tsx --test test/bc-live-wait.test.ts"
   },
   "dependencies": {
