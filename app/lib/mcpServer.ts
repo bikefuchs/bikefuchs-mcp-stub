@@ -359,6 +359,8 @@ const INTERNAL_ID_TO_SLUG: Record<string, string> = {
   'bike-discount': 'bike-discount',
   'bike-components': 'bike-components',
   'fahrradxxl': 'fahrrad-xxl',
+  'gigasport': 'gigasport',   // B-635
+  'reifen': 'reifen-com',      // B-635
   ...(LORDGUN_ON ? { 'lordgun': 'lordgun' } : {}),
   ...(R2_ON ? { 'r2-bike': 'r2-bike' } : {}),
 };
@@ -377,6 +379,8 @@ const DISPLAY_NAME_TO_SLUG: Record<string, string> = {
   'Bike-Discount': 'bike-discount',
   'bike-components': 'bike-components',
   'fahrrad-xxl': 'fahrrad-xxl',
+  'Gigasport': 'gigasport',    // B-635
+  'reifen.com': 'reifen-com',  // B-635
   ...(LORDGUN_ON ? { 'LordGun': 'lordgun' } : {}),
   ...(R2_ON ? { 'r2-bike.com': 'r2-bike' } : {}),
 };
@@ -405,10 +409,10 @@ const DISPLAY_NAME_TO_SLUG: Record<string, string> = {
 // the ChatGPT roster too. Only the 2 genuine, non-monetized scraping shops stay hidden there.
 // B-568: LordGun joins FEED_SHOPS (= the /mcp/openai roster) only with its OpenAI switch; otherwise (Claude only) it is listed with
 // the scraping shops, which the deny-sets below keep off /mcp/openai.
-const FEED_SHOPS = ['BOC24', 'Fahrrad24', 'Rose Bikes', 'fahrrad-teile.shop', 'Bike Mailorder', 'Maciag Offroad', 'HiBike', 'bike-components', 'fahrrad-xxl', ...(LORDGUN_OPENAI_ON ? ['LordGun'] : []), ...(R2_OPENAI_ON ? ['r2-bike.com'] : [])];
+const FEED_SHOPS = ['BOC24', 'Fahrrad24', 'Rose Bikes', 'fahrrad-teile.shop', 'Bike Mailorder', 'Maciag Offroad', 'HiBike', 'bike-components', 'fahrrad-xxl', 'Gigasport', 'reifen.com', ...(LORDGUN_OPENAI_ON ? ['LordGun'] : []), ...(R2_OPENAI_ON ? ['r2-bike.com'] : [])];
 const SCRAPING_SHOPS = ['BIKE24', 'Bike-Discount', ...(LORDGUN_ON && !LORDGUN_OPENAI_ON ? ['LordGun'] : []), ...(R2_ON && !R2_OPENAI_ON ? ['r2-bike.com'] : [])];
 const ALL_SHOPS = [...FEED_SHOPS, ...SCRAPING_SHOPS];
-const SHOP_COUNT = ALL_SHOPS.length; // 11 — UNCHANGED by B-392 (7+4 became 9+2); update when shops.ts changes
+const SHOP_COUNT = ALL_SHOPS.length; // 13 — B-635 added Gigasport + reifen.com (feed shops: 9 → 11 on /mcp/openai); update when shops.ts changes
 
 // ── Feed-only mode (/mcp/openai) ────────────────────────────────────────────
 // The 9 authorized feed shops are exposed. ONLY the 2 scraping shops (BIKE24,
@@ -420,7 +424,7 @@ const SHOP_COUNT = ALL_SHOPS.length; // 11 — UNCHANGED by B-392 (7+4 became 9+
 //   - shop_id (internal id)  → search_product, get_best_price, find_alternatives, resolve_product
 //   - display name (shipping_costs table key) → get_shop_info
 //   - free-text shop input    → get_shipping_breakdown
-const FEED_SHOP_IDS = new Set(['boc24', 'fahrrad24', 'rosebikes', 'fahrradteile', 'bmo', 'maciag', 'hibike', 'bike-components', 'fahrradxxl', ...(LORDGUN_OPENAI_ON ? ['lordgun'] : []), ...(R2_OPENAI_ON ? ['r2-bike'] : [])]);
+const FEED_SHOP_IDS = new Set(['boc24', 'fahrrad24', 'rosebikes', 'fahrradteile', 'bmo', 'maciag', 'hibike', 'bike-components', 'fahrradxxl', 'gigasport', 'reifen', ...(LORDGUN_OPENAI_ON ? ['lordgun'] : []), ...(R2_OPENAI_ON ? ['r2-bike'] : [])]);
 const SCRAPING_SHOP_IDS = new Set(['bike24', 'bike-discount', ...(LORDGUN_ON && !LORDGUN_OPENAI_ON ? ['lordgun'] : []), ...(R2_ON && !R2_OPENAI_ON ? ['r2-bike'] : [])]);
 // Exact table-side display names of the openai-hidden shops, as stored in shipping_costs.
 const SCRAPING_DISPLAY_NAMES = new Set(['BIKE24', 'Bike-Discount', ...(LORDGUN_ON && !LORDGUN_OPENAI_ON ? ['LordGun'] : []), ...(R2_ON && !R2_OPENAI_ON ? ['r2-bike.com'] : [])]);

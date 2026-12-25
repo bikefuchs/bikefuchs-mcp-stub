@@ -13,6 +13,8 @@ const DISPLAY_BY_SHOP_ID: Record<string, string> = {
   'fahrradteile': 'fahrrad-teile.shop',
   'hibike': 'HiBike',
   'bike-components': 'bike-components',
+  'gigasport': 'Gigasport',   // B-635
+  'reifen': 'reifen.com',     // B-635
 };
 
 /** lower-cased alias → website display name (the API / shipping_costs spellings, plus the targets themselves). */
@@ -24,6 +26,9 @@ const DISPLAY_BY_ALIAS: Record<string, string> = {
   'fahrrad-teile.shop': 'fahrrad-teile.shop',
   'hibike': 'HiBike',
   'bike-components': 'bike-components',
+  'gigasport': 'Gigasport',   // B-635
+  'reifen.com': 'reifen.com', // B-635
+  'reifen': 'reifen.com',     // B-635
 };
 
 /**

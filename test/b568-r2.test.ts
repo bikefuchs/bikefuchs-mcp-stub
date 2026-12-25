@@ -11,6 +11,20 @@ import { writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 const ROOT = process.cwd();
+
+// B-635: Gigasport + reifen.com joined the roster (+2 shops; +2 on /mcp/openai). The baseline is origin/main's roster code with exactly the
+// B-635 roster fragments applied (no-op once origin/main already carries them), so this test still proves "flag OFF = no behaviour change".
+const B635_PATCH: Array<[string, string]> = [
+  ["  'fahrradxxl': 'fahrrad-xxl',\n  ...(LORDGUN_ON", "  'fahrradxxl': 'fahrrad-xxl',\n  'gigasport': 'gigasport',   // B-635\n  'reifen': 'reifen-com',      // B-635\n  ...(LORDGUN_ON"],
+  ["  'fahrrad-xxl': 'fahrrad-xxl',\n  ...(LORDGUN_ON", "  'fahrrad-xxl': 'fahrrad-xxl',\n  'Gigasport': 'gigasport',    // B-635\n  'reifen.com': 'reifen-com',  // B-635\n  ...(LORDGUN_ON"],
+  ["'bike-components', 'fahrrad-xxl', ...(LORDGUN_OPENAI_ON", "'bike-components', 'fahrrad-xxl', 'Gigasport', 'reifen.com', ...(LORDGUN_OPENAI_ON"],
+  ["'bike-components', 'fahrradxxl', ...(LORDGUN_OPENAI_ON", "'bike-components', 'fahrradxxl', 'gigasport', 'reifen', ...(LORDGUN_OPENAI_ON"],
+];
+function withB635Roster(src: string): string {
+  if (src.includes("'Gigasport', 'reifen.com'")) return src;
+  return B635_PATCH.reduce((s, [a, b]) => { if (!s.includes(a)) throw new Error('B-635 baseline patch anchor missing: ' + a.slice(0, 40)); return s.replace(a, b); }, src);
+}
+
 function snap(env: Record<string, string>, mod?: string): Record<string, string> {
   const base = { ...process.env } as Record<string, string>;
   delete base.B568_R2_ENABLED; delete base.B568_R2_OPENAI_ENABLED; delete base.B568_LORDGUN_ENABLED; delete base.B568_LORDGUN_OPENAI_ENABLED;
@@ -21,7 +35,7 @@ function snap(env: Record<string, string>, mod?: string): Record<string, string>
 
 test('OFF (unset): identical to the origin/main roster code — instructions, initialize, tools/list (claude + openai), search output', () => {
   const baseFile = join(ROOT, 'app/lib/__b568_baseline_mcpServer.ts');
-  writeFileSync(baseFile, execFileSync('git', ['show', 'origin/main:app/lib/mcpServer.ts'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 26 }));
+  writeFileSync(baseFile, withB635Roster(execFileSync('git', ['show', 'origin/main:app/lib/mcpServer.ts'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 26 })));
   try {
     const off = snap({});
     const base = snap({}, '../app/lib/__b568_baseline_mcpServer');
@@ -29,20 +43,20 @@ test('OFF (unset): identical to the origin/main roster code — instructions, in
   } finally { rmSync(baseFile, { force: true }); }
 });
 
-test('flag set without the other switch: Claude roster gets 12 shops, openai stays at 9 and never names r2-bike.com', () => {
+test('flag set without the other switch: Claude roster gets 14 shops, openai stays at 11 and never names r2-bike.com', () => {
   const on = snap({ B568_R2_ENABLED: 'true' });
-  assert.match(on.searchClaude, /across all 12 shops/);
-  assert.match(on.searchOpenai, /across all 9 shops/);
+  assert.match(on.searchClaude, /across all 14 shops/);
+  assert.match(on.searchOpenai, /across all 11 shops/);
   assert.ok(!/r2-bike/i.test(on.toolsOpenai + on.searchOpenai), 'r2-bike.com invisible on /mcp/openai');
   const off = snap({});
   assert.equal(on.toolsOpenai, off.toolsOpenai, 'openai tools/list byte-identical');
-  assert.match(off.searchClaude, /across all 11 shops/);
+  assert.match(off.searchClaude, /across all 13 shops/);
 });
 
-test('both switches: openai roster = 10 shops', () => {
+test('both switches: openai roster = 12 shops', () => {
   const on = snap({ B568_R2_ENABLED: 'true', B568_R2_OPENAI_ENABLED: 'true' });
-  assert.match(on.searchOpenai, /across all 10 shops/);
-  assert.match(on.searchClaude, /across all 12 shops/);
+  assert.match(on.searchOpenai, /across all 12 shops/);
+  assert.match(on.searchClaude, /across all 14 shops/);
 });
 
 test('openai switch alone does nothing (needs the first switch)', () => {
