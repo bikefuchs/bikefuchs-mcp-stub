@@ -161,9 +161,10 @@ test('the three German user texts are verbatim (T1/T2/T3)', async () => {
 
 // ── tools/list must not move ───────────────────────────────
 // B-522 follow-up 2026-10-23: q description no longer claims description/spec search
+// B-650: zod 4.6 spells nullable fields `type:[X,"null"]` (19 bytes shorter each); proof: b650-nullable-form.test.ts
 const FINGERPRINTS: Record<string, { bytes: number; sha256: string }> = {
-  claude: { bytes: 16731, sha256: 'cb24e831841441dcec3ce96a106d0da76e9b3e26e79288d92029b083200232b1' },
-  openai: { bytes: 18523, sha256: '805ce4838a921f5ecb792e2cb8c3f7c1a1e15114b490af2764260d0bcfb95e68' },
+  claude: { bytes: 16560, sha256: 'dfc81cb52da4ce77807c840d497fd83eda7b08c46b22e4b93ccf7f8b97825af8' },
+  openai: { bytes: 18371, sha256: '81eff405b73d14752187516e5019610e9a97b9f6314c9baf014c92b1124cee43' },
 };
 for (const p of PROFILES) {
   test(`tools/list fingerprint unchanged · ${p.name}`, async () => {

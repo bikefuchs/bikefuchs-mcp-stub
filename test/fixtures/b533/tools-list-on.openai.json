@@ -267,13 +267,9 @@
          "type": "string"
         },
         "price": {
-         "anyOf": [
-          {
-           "type": "number"
-          },
-          {
-           "type": "null"
-          }
+         "type": [
+          "number",
+          "null"
          ]
         },
         "affiliate_url": {
@@ -594,13 +590,9 @@
            "type": "number"
           },
           "competitor_shipping_shown": {
-           "anyOf": [
-            {
-             "type": "number"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "number",
+            "null"
            ]
           },
           "competitor_url": {
@@ -694,13 +686,9 @@
         "type": "number"
        },
        "percent": {
-        "anyOf": [
-         {
-          "type": "number"
-         },
-         {
-          "type": "null"
-         }
+        "type": [
+         "number",
+         "null"
         ]
        },
        "baseline_type": {
@@ -1093,13 +1081,9 @@
          "type": "string"
         },
         "price": {
-         "anyOf": [
-          {
-           "type": "number"
-          },
-          {
-           "type": "null"
-          }
+         "type": [
+          "number",
+          "null"
          ]
         },
         "affiliate_url": {
@@ -1279,23 +1263,15 @@
          "description": "EAN of this exact variant — use it with get_best_price / optimize_cart."
         },
         "size": {
-         "anyOf": [
-          {
-           "type": "string"
-          },
-          {
-           "type": "null"
-          }
+         "type": [
+          "string",
+          "null"
          ]
         },
         "colour": {
-         "anyOf": [
-          {
-           "type": "string"
-          },
-          {
-           "type": "null"
-          }
+         "type": [
+          "string",
+          "null"
          ]
         },
         "donor_label": {
@@ -1308,24 +1284,16 @@
         },
         "price": {
          "description": "Price at the input shop; null when only a family-level page price exists.",
-         "anyOf": [
-          {
-           "type": "number"
-          },
-          {
-           "type": "null"
-          }
+         "type": [
+          "number",
+          "null"
          ]
         },
         "in_stock": {
          "description": "Stock at the input shop; null when unknown per variant.",
-         "anyOf": [
-          {
-           "type": "boolean"
-          },
-          {
-           "type": "null"
-          }
+         "type": [
+          "boolean",
+          "null"
          ]
         }
        },

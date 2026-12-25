@@ -348,8 +348,8 @@ const sha = (b: string | Buffer) => createHash('sha256').update(b).digest('hex')
 const PINNED: Record<string, { bytes: number; sha256: string }> = {
   'tools-list-main.claude': { bytes: 25889, sha256: '502e101f87a38d8eac4d1203d40c5bdd26aee0d02ccea5e905e2c3b1f0f0eaf7' },
   'tools-list-on.claude': { bytes: 30786, sha256: 'f6e72b3fd4eab7e85b3a772e0e0c6cd1b4ffd393c91300c4879b5e7623a4c688' },
-  'tools-list-main.openai': { bytes: 29395, sha256: '7936d63bf9d32b772139cd82e2873b5aea6cb4f0fbf4286ce3d67de9b6bd90c7' },
-  'tools-list-on.openai': { bytes: 34292, sha256: '74e1acc786b6d972c88f162191afcfe3a962d9634bf6c731357e9793561322a5' },
+  'tools-list-main.openai': { bytes: 28855, sha256: 'e295ed386c3137dd165588506127170aaadf15f0e3a47deb0936174c42b1ccd3' },
+  'tools-list-on.openai': { bytes: 33752, sha256: '684ff56e40283504885a333f8c75e4729c8b56eb90a550e9446c8d3beaa09cfb' },
 };
 for (const p of PROFILES) {
   for (const mode of ['main', 'on'] as const) {
@@ -376,7 +376,7 @@ const NL_OFFER = ALERT_OFFER_TEXT_NEWSLETTER_DE;
 const NL_REPLY = (mail: string, t: string) => `Fast geschafft: Wir haben eine Bestätigungsmail an ${mail} geschickt. Erst nach dem Klick darin ist der Preisalarm aktiv (Wunschpreis ${t} €, läuft 90 Tage). Mit dem Klick bestätigst du auch die Neuigkeiten von Bikefuchs. Für den Preisalarm speichern wir deine Adresse höchstens bis 30 Tage nach Ablauf oder Abmeldung, für die Neuigkeiten bis du sie abbestellst.`;
 const NL_PINNED: Record<string, { bytes: number; sha256: string }> = {
   'tools-list-nl.claude': { bytes: 32197, sha256: '8f91ddee16f49bdddc904b0010b7850a4cefc673f2691b72f5df335310d79650' },
-  'tools-list-nl.openai': { bytes: 35703, sha256: '8f8e3a9ae1c983447db7ed3e2bdcb72986764e1c081227a4876df274cb117573' },
+  'tools-list-nl.openai': { bytes: 35163, sha256: '05247d208a882b31631290c2622c0c4114204e2eea814e43923a51fecc0dadbb' },
 };
 const OK_BODY = { success: true, state: 'confirmation_sent', baselineTotal: 100, itemCount: 2, dropped: [], targetTotal: 89.9 };
 const alertCalls = (seen: Seen[]) => seen.filter(s => s.url === '/api/alerts');

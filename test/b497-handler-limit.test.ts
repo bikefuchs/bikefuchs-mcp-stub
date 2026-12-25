@@ -167,9 +167,10 @@ const TOOLS_LIST_ID1 = { jsonrpc: '2.0', id: 1, method: 'tools/list' };
 // B-499: /mcp updated (resolve_product outputSchema gained new claude-only fields); /mcp/openai
 // deliberately left unchanged — see the matching comment in b477-parity.test.ts.
 // B-522 follow-up 2026-10-23: q description no longer claims description/spec search
+// B-650: zod 4.6 nullable spelling only; proof: b650-nullable-form.test.ts
 const TOOLS_LIST_FINGERPRINTS: Record<string, { bytes: number; sha256: string }> = {
-  '/mcp': { bytes: 16731, sha256: 'cb24e831841441dcec3ce96a106d0da76e9b3e26e79288d92029b083200232b1' },
-  '/mcp/openai': { bytes: 18523, sha256: '805ce4838a921f5ecb792e2cb8c3f7c1a1e15114b490af2764260d0bcfb95e68' },
+  '/mcp': { bytes: 16560, sha256: 'dfc81cb52da4ce77807c840d497fd83eda7b08c46b22e4b93ccf7f8b97825af8' },
+  '/mcp/openai': { bytes: 18371, sha256: '81eff405b73d14752187516e5019610e9a97b9f6314c9baf014c92b1124cee43' },
 };
 
 // ── [a] byte parity either way, AND the gate runs/doesn't run as expected ─────────
