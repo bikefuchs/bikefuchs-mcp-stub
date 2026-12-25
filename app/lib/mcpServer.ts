@@ -811,6 +811,21 @@ export function b519RefreshPending(
   return { fields: { refresh_pending: true, retry_after_seconds: 30 }, hint: `\n\n${lines.join("\n")}` };
 }
 
+// B-635 phase 3: the main app marks an offer BELOW its shop's minimum order value (minimum_order_note, German text built once in the main app).
+// Content block: appended to the offer line (both profiles). structuredContent: NO schema change on either endpoint (the pinned tools/list
+// fingerprints and the ChatGPT review forbid it; undeclared fields are rejected, B-468). On /mcp/openai the hint rides inside the ALREADY declared
+// `tell_user` string (the pattern B-538 uses for the guarantee note); on /mcp structuredContent has no free-text field the schema allows → B-468 case,
+// the hint is in `content` only.
+function minimumTail(r: { minimum_order_note?: string | null }): string {
+  return r.minimum_order_note ? ` · ⚠️ ${r.minimum_order_note}` : '';
+}
+/** openai only: `tell_user` + one line per hinted offer (shop — note). Unchanged (same string) when no row is hinted or on the claude profile. */
+function withMinimumTell(base: string, profile: string, rows: Array<{ shop: string; shop_id?: string; minimum_order_note?: string | null }>): string {
+  if (profile !== 'openai') return base;
+  const lines = rows.filter(r => r.minimum_order_note).map(r => `${displayShopName(r.shop, r.shop_id)}: ${r.minimum_order_note}`);
+  return lines.length > 0 ? `${base} Hinweis zu Mindestbestellwerten — nenne ihn dem Nutzer bei dem Angebot: ${lines.join(' ')}` : base;
+}
+
 // B-370: age disclosure for a scraped-shop row. `price_as_of` is OPTIONAL — the main
 // app may not send it yet (ships same day per Mario) or may never send it for a feed
 // row; absent/unparsable = "" = no-op, byte-identical to pre-B-370. CONTENT block only,
@@ -1130,7 +1145,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
             `${i + 1}. `,
             `${p.product_name} — ${displayShopName(p.shop, p.shop_id)}`,
             link,
-            ` — **${formatEuro(p.price)}** ${stockIcon}${variantSegment(p)}${p.ean ? ` · EAN ${p.ean}` : ""}${priceAgeNote(p.price_as_of)}`,
+            ` — **${formatEuro(p.price)}** ${stockIcon}${variantSegment(p)}${p.ean ? ` · EAN ${p.ean}` : ""}${priceAgeNote(p.price_as_of)}${minimumTail(p)}`,
           );
         });
 
@@ -1162,7 +1177,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
                       { type: "pick_variant", tool: "get_best_price", hint: "Ask the user which listed variant they want, then price that variant's EAN", note: "genau eine EAN pro Aufruf" },
                     ],
                     disclosure: footer(renderProfile),
-                    tell_user: `${degraded ? DEGRADED_TELL_USER_PARTIAL : TELL_USER_SEARCH} ${B601_ASK_VARIANT_DIRECTIVE}`,
+                    tell_user: withMinimumTell(`${degraded ? DEGRADED_TELL_USER_PARTIAL : TELL_USER_SEARCH} ${B601_ASK_VARIANT_DIRECTIVE}`, renderProfile, results),
                   }
                 : { disclosure: footer(renderProfile) }),
             },
@@ -1196,7 +1211,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
                     { type: "price_check", tool: "get_best_price", hint: "Preis eines gewählten Treffers über alle Shops vergleichen", note: "genau eine EAN pro Aufruf" },
                   ],
                   disclosure: footer(renderProfile),
-                  tell_user: degraded ? DEGRADED_TELL_USER_PARTIAL : TELL_USER_SEARCH,
+                  tell_user: withMinimumTell(degraded ? DEGRADED_TELL_USER_PARTIAL : TELL_USER_SEARCH, renderProfile, results),
                 }
               : {
                   next_steps: [
@@ -1304,7 +1319,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
               cheapest_price: 0,
               ...(b529 ? b529Structured(b529, results, ean, 'get_best_price', 'get_best_price') : {}),
               ...(renderProfile === 'openai'
-                ? { disclosure: footer(renderProfile), tell_user: PILOT_TELL_USER_BEST_PRICE }
+                ? { disclosure: footer(renderProfile), tell_user: withMinimumTell(PILOT_TELL_USER_BEST_PRICE, renderProfile, results) }
                 : { disclosure: footer(renderProfile) }),
             },
           };
@@ -1334,7 +1349,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
             `${i + 1}. `,
             `${productName} — ${displayShopName(r.shop, r.shop_id)}`,
             link,
-            `${trophy} — **${formatEuro(r.price)}** ${stockIcon}${variantSegment(r)}${priceAgeNote(r.price_as_of)}${r.price_guarantee === true ? ' · ✓ Bestpreisgarantie' : ''}`,
+            `${trophy} — **${formatEuro(r.price)}** ${stockIcon}${variantSegment(r)}${priceAgeNote(r.price_as_of)}${r.price_guarantee === true ? ' · ✓ Bestpreisgarantie' : ''}${minimumTail(r)}`,
           );
         });
 
@@ -1407,7 +1422,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
             next_step: { tool: "optimize_cart", hint: "Find cheapest total including shipping for multiple products", eans: [ean] },
             reference_comparison: referenceComparison,
             ...(renderProfile === 'openai'
-              ? { disclosure: footer(renderProfile), tell_user: PILOT_TELL_USER_BEST_PRICE }
+              ? { disclosure: footer(renderProfile), tell_user: withMinimumTell(PILOT_TELL_USER_BEST_PRICE, renderProfile, results) }
               : { disclosure: footer(renderProfile) }),
           },
         };
@@ -1601,10 +1616,12 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
           md += `⚠️  Note: Prices for some shops weren't available yet for EAN(s): ${eans_to_refresh.join(", ")}. For the most accurate result, call get_best_price for these EANs first, then call optimize_cart again: ${eans_to_refresh.join(", ")}\n\n`;
         }
 
-        if (result.minimumOrderNotMet && result.minimumOrderNotMet.length > 0) {
-          // B-635 phase 2: same facts as the website notice (OptimizedCartResult) — nothing is recommended as orderable
-          md += `⚠️ **Mindestbestellwert nicht erreicht** — ${result.minimumOrderNotMet.map(v => `${displayShopName(v.shopName)} liefert erst ab ${formatEuro(v.minimum)} Warenwert (im Warenkorb: ${formatEuro(v.subtotal)}, es fehlen noch ${formatEuro(v.shortfall)})`).join('; ')}. Lege weitere Artikel dieses Shops dazu, sonst ist diese Bestellung nicht möglich. Die folgende Aufteilung ist die günstigste Kombination, aber noch nicht bestellbar.\n\n`;
-        }
+        // B-635 phase 2/3: same facts as the website notice (OptimizedCartResult) — nothing is recommended as orderable. Content (both profiles) +
+        // structuredContent.minimum_order_notice (openai only; the claude outputSchema is untouched → B-468 case on /mcp).
+        const minimumNoticeText: string | null = result.minimumOrderNotMet && result.minimumOrderNotMet.length > 0
+          ? `Mindestbestellwert nicht erreicht — ${result.minimumOrderNotMet.map(v => `${displayShopName(v.shopName)} liefert erst ab ${formatEuro(v.minimum)} Warenwert (im Warenkorb: ${formatEuro(v.subtotal)}, es fehlen noch ${formatEuro(v.shortfall)})`).join('; ')}. Lege weitere Artikel dieses Shops dazu, sonst ist diese Bestellung nicht möglich. Die folgende Aufteilung ist die günstigste Kombination, aber noch nicht bestellbar.`
+          : null;
+        if (minimumNoticeText) md += `⚠️ **${minimumNoticeText.replace(' — ', '** — ')}\n\n`;
 
         md += `### Optimale Shop-Aufteilung\n`;
         if (gApplied?.display.recommendation) md += `${gApplied.display.recommendation}\n`;
@@ -1776,7 +1793,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
                 : undefined,
               ...(excludedStale ? { excluded_stale_offers: { ...excludedStale, shops: excludedStale.shops.map(n => displayShopName(n)) } } : {}),
               disclosure: footer(renderProfile),
-              tell_user: PILOT_TELL_USER_OPTIMIZE_CART + ` ${B575_NO_OWN_MATH}` + (gNote ? ` ${gNote}` : ''),
+              tell_user: PILOT_TELL_USER_OPTIMIZE_CART + ` ${B575_NO_OWN_MATH}` + (gNote ? ` ${gNote}` : '') + (minimumNoticeText ? ` ${minimumNoticeText}` : ''),   // B-635 phase 3
               ...(gApplied ? { guarantee: guaranteeStructured(gApplied, result.totalCost, ordersShipping) } : {}),
               savings: result.savings !== null
                 ? {
@@ -2114,7 +2131,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
             `${i + 1}. `,
             `${productName} — ${displayShopName(r.shop, r.shop_id)}`,
             link,
-            `${trophy} — **${formatEuro(r.price)}** ${stockIcon}${variantSegment(r)}${priceAgeNote(r.price_as_of)}`,
+            `${trophy} — **${formatEuro(r.price)}** ${stockIcon}${variantSegment(r)}${priceAgeNote(r.price_as_of)}${minimumTail(r)}`,
           ) + `\n`;
         }
 
@@ -2158,7 +2175,7 @@ function createServer({ feedOnly, renderProfile }: { feedOnly: boolean; renderPr
             ...(renderProfile === 'openai'
               ? {
                   disclosure: footer(renderProfile),
-                  tell_user: TELL_USER_ALTERNATIVES,
+                  tell_user: withMinimumTell(TELL_USER_ALTERNATIVES, renderProfile, results),
                   next_step: { tool: "optimize_cart", hint: "Find cheapest total including shipping for multiple products", eans: [ean] },
                 }
               : { disclosure: footer(renderProfile) }),
@@ -2880,6 +2897,7 @@ async function handleInner(
 // ── Type definitions ──────────────────────────────────────────────────────────
 
 interface ProductSearchResult {
+  minimum_order_note?: string | null;   // B-635 phase 3
   ean: string | null;
   product_name: string;
   brand: string | null;
@@ -2903,6 +2921,7 @@ interface ProductSearchResult {
 }
 
 interface EanResult {
+  minimum_order_note?: string | null;   // B-635 phase 3
   shop: string;
   shop_id: string;
   ean: string;
