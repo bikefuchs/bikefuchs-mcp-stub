@@ -10,7 +10,7 @@ import { displayShopName } from '../app/lib/shopDisplayNames';
 
 const base = { ...process.env } as Record<string, string>;
 for (const k of ['B568_LORDGUN_ENABLED', 'B568_LORDGUN_OPENAI_ENABLED', 'B568_R2_ENABLED', 'B568_R2_OPENAI_ENABLED']) delete base[k];
-const r = spawnSync('node', ['--import', 'tsx', 'test/b568-snapshot.ts'], { cwd: process.cwd(), env: base, encoding: 'utf8' });
+const r = spawnSync('node', ['--import', 'tsx', 'test/b568-snapshot.ts'], { cwd: process.cwd(), env: base as NodeJS.ProcessEnv, encoding: 'utf8' });
 assert.equal(r.status, 0, r.stderr);
 const out = JSON.parse(r.stdout) as Record<string, string>;
 

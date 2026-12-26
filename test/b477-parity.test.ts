@@ -218,9 +218,10 @@ const TOOLS_LIST_ID1: Case = { body: { jsonrpc: '2.0', id: 1, method: 'tools/lis
 // B-538: both profiles intentionally updated — optimize_cart gains OPTIONAL `guarantee` (+ `guarantee_note` on /mcp) and
 // get_best_price prices[] gains OPTIONAL `price_guarantee`. Verified by diff against f2787be5: no name, description, input
 // schema, annotation or required-field change; version 2.5.1 → 2.6.0 (serverInfo, server.json).
+// B-650: both updated for the zod 4.6 nullable spelling only; proof: b650-nullable-form.test.ts
 const TOOLS_LIST_FINGERPRINTS: Record<string, { bytes: number; sha256: string }> = {
-  '/mcp': { bytes: 16731, sha256: 'cb24e831841441dcec3ce96a106d0da76e9b3e26e79288d92029b083200232b1' },
-  '/mcp/openai': { bytes: 18523, sha256: '805ce4838a921f5ecb792e2cb8c3f7c1a1e15114b490af2764260d0bcfb95e68' },
+  '/mcp': { bytes: 16560, sha256: 'dfc81cb52da4ce77807c840d497fd83eda7b08c46b22e4b93ccf7f8b97825af8' },
+  '/mcp/openai': { bytes: 18371, sha256: '81eff405b73d14752187516e5019610e9a97b9f6314c9baf014c92b1124cee43' },
 };
 
 for (const ch of CHANNELS) {
