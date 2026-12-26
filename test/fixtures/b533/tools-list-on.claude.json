@@ -263,13 +263,9 @@
          "type": "string"
         },
         "price": {
-         "anyOf": [
-          {
-           "type": "number"
-          },
-          {
-           "type": "null"
-          }
+         "type": [
+          "number",
+          "null"
          ]
         },
         "affiliate_url": {
@@ -586,13 +582,9 @@
            "type": "number"
           },
           "competitor_shipping_shown": {
-           "anyOf": [
-            {
-             "type": "number"
-            },
-            {
-             "type": "null"
-            }
+           "type": [
+            "number",
+            "null"
            ]
           },
           "competitor_url": {
@@ -936,13 +928,9 @@
          "type": "string"
         },
         "price": {
-         "anyOf": [
-          {
-           "type": "number"
-          },
-          {
-           "type": "null"
-          }
+         "type": [
+          "number",
+          "null"
          ]
         },
         "affiliate_url": {
@@ -1092,34 +1080,22 @@
        "type": "object",
        "properties": {
         "ean": {
-         "anyOf": [
-          {
-           "type": "string"
-          },
-          {
-           "type": "null"
-          }
-         ],
-         "description": "EAN of this exact variant; null when the shop has no barcode for this size — then there is no price comparison, use product_url."
+         "description": "EAN of this exact variant; null when the shop has no barcode for this size — then there is no price comparison, use product_url.",
+         "type": [
+          "string",
+          "null"
+         ]
         },
         "size": {
-         "anyOf": [
-          {
-           "type": "string"
-          },
-          {
-           "type": "null"
-          }
+         "type": [
+          "string",
+          "null"
          ]
         },
         "colour": {
-         "anyOf": [
-          {
-           "type": "string"
-          },
-          {
-           "type": "null"
-          }
+         "type": [
+          "string",
+          "null"
          ]
         },
         "donor_label": {
@@ -1132,24 +1108,16 @@
         },
         "price": {
          "description": "Price at the input shop; null when only a family-level page price exists.",
-         "anyOf": [
-          {
-           "type": "number"
-          },
-          {
-           "type": "null"
-          }
+         "type": [
+          "number",
+          "null"
          ]
         },
         "in_stock": {
          "description": "Stock at the input shop; null when unknown per variant.",
-         "anyOf": [
-          {
-           "type": "boolean"
-          },
-          {
-           "type": "null"
-          }
+         "type": [
+          "boolean",
+          "null"
          ]
         },
         "product_url": {
@@ -1164,13 +1132,9 @@
       }
      },
      "min_price": {
-      "anyOf": [
-       {
-        "type": "number"
-       },
-       {
-        "type": "null"
-       }
+      "type": [
+       "number",
+       "null"
       ]
      },
      "disclosure": {
