@@ -1,5 +1,5 @@
 /**
- * B-568-r2 — stub: r2-bike.com behind B568_R2_ENABLED (+ B568_R2_OPENAI_ENABLED), both default OFF.
+ * B-568-r2 — stub: R2BIKE (r2-bike.com) behind B568_R2_ENABLED (+ B568_R2_OPENAI_ENABLED), both default OFF.
  * Run: node --import tsx --test test/b568-r2-bike.test.ts
  * Module-level roster tables are built at import, so each mode runs in its own process (test/b568-snapshot.ts).
  * Byte-identity: OFF is compared against the roster code as it is on origin/main (copied to a temporary sibling module, removed afterwards).
@@ -43,11 +43,11 @@ test('OFF (unset): identical to the origin/main roster code — instructions, in
   } finally { rmSync(baseFile, { force: true }); }
 });
 
-test('flag set without the other switch: Claude roster gets 14 shops, openai stays at 11 and never names r2-bike.com', () => {
+test('flag set without the other switch: Claude roster gets 14 shops, openai stays at 11 and never names R2BIKE', () => {
   const on = snap({ B568_R2_ENABLED: 'true' });
   assert.match(on.searchClaude, /across all 14 shops/);
   assert.match(on.searchOpenai, /across all 11 shops/);
-  assert.ok(!/r2-bike/i.test(on.toolsOpenai + on.searchOpenai), 'r2-bike.com invisible on /mcp/openai');
+  assert.ok(!/r2-?bike/i.test(on.toolsOpenai + on.searchOpenai), 'R2BIKE invisible on /mcp/openai');
   const off = snap({});
   assert.equal(on.toolsOpenai, off.toolsOpenai, 'openai tools/list byte-identical');
   assert.match(off.searchClaude, /across all 13 shops/);
