@@ -64,3 +64,21 @@ test('openai switch alone does nothing (needs the first switch)', () => {
   const off = snap({});
   for (const k of Object.keys(off)) assert.equal(only[k], off[k], `field ${k} differs`);
 });
+
+test('flags unset: openai get_shop_info hides the R2BIKE shipping rows, claude output keeps them', async () => {
+  delete process.env.B568_R2_ENABLED; delete process.env.B568_R2_OPENAI_ENABLED;
+  const mod = await import('../app/lib/mcpServer');
+  const info = { tiers: [{ min_order_value: 0, shipping_cost: 4.75 }], free_shipping_threshold: null };
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ shops: { BOC24: { DE: info }, R2BIKE: { DE: info } } }), { status: 200, headers: { 'Content-Type': 'application/json' } })) as typeof fetch;
+  const call = async (opts: { feedOnly: boolean; renderProfile?: 'openai' }) => {
+    const res = await mod.handle(new Request('http://b568.test/mcp', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_shop_info', arguments: {} } }) }) as never, opts);
+    return res.text();
+  };
+  try {
+    const openai = await call({ feedOnly: true, renderProfile: 'openai' });
+    assert.match(openai, /BOC24/);
+    assert.ok(!/r2-?bike/i.test(openai));
+    assert.match(await call({ feedOnly: false }), /R2BIKE/);
+  } finally { globalThis.fetch = origFetch; }
+});

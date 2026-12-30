@@ -450,9 +450,9 @@ const SHOP_COUNT = ALL_SHOPS.length; // 13 — B-635 added Gigasport + reifen.co
 const FEED_SHOP_IDS = new Set(['boc24', 'fahrrad24', 'rosebikes', 'fahrradteile', 'bmo', 'maciag', 'hibike', 'bike-components', 'fahrradxxl', 'gigasport', 'gigasportat', 'reifen', ...(LORDGUN_OPENAI_ON ? ['lordgun'] : []), ...(R2_OPENAI_ON ? ['r2-bike'] : [])]);
 const SCRAPING_SHOP_IDS = new Set(['bike24', 'bike-discount', ...(LORDGUN_ON && !LORDGUN_OPENAI_ON ? ['lordgun'] : []), ...(R2_ON && !R2_OPENAI_ON ? ['r2-bike'] : [])]);
 // Exact table-side display names of the openai-hidden shops, as stored in shipping_costs.
-const SCRAPING_DISPLAY_NAMES = new Set(['BIKE24', 'Bike-Discount', ...(LORDGUN_ON && !LORDGUN_OPENAI_ON ? ['LordGun'] : []), ...(R2_ON && !R2_OPENAI_ON ? ['R2BIKE', 'r2-bike.com'] : [])]);
+const SCRAPING_DISPLAY_NAMES = new Set(['BIKE24', 'Bike-Discount', ...(LORDGUN_ON && !LORDGUN_OPENAI_ON ? ['LordGun'] : []), ...(!R2_OPENAI_ON ? ['R2BIKE', 'r2-bike.com'] : [])]);   // r2 does not depend on R2_ON: the shipping API lists its rows either way
 // Lower-cased free-text forms a user might pass to get_shipping_breakdown.
-const SCRAPING_SHOP_INPUTS = new Set(['bike24', 'bike-discount', ...(LORDGUN_ON && !LORDGUN_OPENAI_ON ? ['lordgun'] : []), ...(R2_ON && !R2_OPENAI_ON ? ['r2-bike', 'r2bike', 'r2-bike.com'] : [])]);
+const SCRAPING_SHOP_INPUTS = new Set(['bike24', 'bike-discount', ...(LORDGUN_ON && !LORDGUN_OPENAI_ON ? ['lordgun'] : []), ...(!R2_OPENAI_ON ? ['r2-bike', 'r2bike', 'r2-bike.com'] : [])]);
 
 // B-392: feed-only query suffix for /api/products/{ean}. That route previously had no
 // feedOnly awareness, so a /mcp/openai get_best_price or find_alternatives_for_product call
